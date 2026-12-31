@@ -137,6 +137,15 @@ private fun chevron(name: String, edge: Float, middle: Float): ImageVector =
         ) { moveTo(6f, edge); lineTo(12f, middle); lineTo(18f, edge) }
     }.build()
 
+private val OutwardIcon = ImageVector.Builder("Outward", 24.dp, 24.dp, 24f, 24f).apply {
+    path(
+        stroke = SolidColor(Color.Black), strokeLineWidth = 2f,
+        strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round
+    ) { moveTo(7f, 17f); lineTo(17f, 7f); moveTo(9f, 7f); lineTo(17f, 7f); lineTo(17f, 15f) }
+}.build()
+
+private const val REPO = "https://github.com/WajahatNaeem056/Swiftlet"
+
 private val PlayIcon = ImageVector.Builder("Play", 24.dp, 24.dp, 24f, 24f).apply {
     path(fill = SolidColor(Color.Black)) { moveTo(8f, 5f); lineTo(19f, 12f); lineTo(8f, 19f); close() }
 }.build()
@@ -152,6 +161,34 @@ private fun solid(name: String, draw: androidx.compose.ui.graphics.vector.PathBu
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
         path(fill = SolidColor(Color.Black), pathFillType = androidx.compose.ui.graphics.PathFillType.EvenOdd, pathBuilder = draw)
     }.build()
+
+// Settings icons for the "Shared links" rows
+private fun outline(name: String, draw: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit) =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            stroke = SolidColor(Color.Black), strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = draw
+        )
+    }
+
+private val FloatingIcon: ImageVector = outline("Floating") {
+    moveTo(7f, 4f); lineTo(17f, 4f); quadTo(21f, 4f, 21f, 8f); lineTo(21f, 16f)
+    quadTo(21f, 20f, 17f, 20f); lineTo(7f, 20f); quadTo(3f, 20f, 3f, 16f)
+    lineTo(3f, 8f); quadTo(3f, 4f, 7f, 4f); close()
+}.apply {
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(10.8f, 13.5f)
+        arcToRelative(3.5f, 3.5f, 0f, true, true, 7f, 0f)
+        arcToRelative(3.5f, 3.5f, 0f, true, true, -7f, 0f)
+        close()
+    }
+}.build()
+
+private val GrabIcon: ImageVector = outline("Grab") {
+    moveTo(12f, 3.5f); lineTo(12f, 15f)
+    moveTo(7f, 10.5f); lineTo(12f, 15.5f); lineTo(17f, 10.5f)
+    moveTo(3.5f, 17f); lineTo(3.5f, 20.5f); lineTo(20.5f, 20.5f); lineTo(20.5f, 17f)
+}.build()
 
 // Outlined film clapper with a play triangle
 private val VideoIcon: ImageVector = ImageVector.Builder("Video", 24.dp, 24.dp, 24f, 24f).apply {
@@ -284,6 +321,7 @@ open class MainActivity : ComponentActivity() {
         var proxyPage by remember { mutableStateOf(false) }
         var telegramPage by remember { mutableStateOf(false) }
         var downloadPage by remember { mutableStateOf(false) }
+        var legalPage by remember { mutableStateOf<Pair<String, List<Pair<String, String>>>?>(null) }
         // Links of the rows picked by long press, to delete together
         var marked by remember { mutableStateOf(setOf<String>()) }
         var filter by remember { mutableIntStateOf(0) }   // all, active, finished
@@ -441,8 +479,9 @@ open class MainActivity : ComponentActivity() {
         BackHandler(proxyPage) { proxyPage = false; error = "" }
         BackHandler(telegramPage) { telegramPage = false; error = "" }
         BackHandler(downloadPage) { downloadPage = false; error = "" }
+        BackHandler(legalPage != null) { legalPage = null }
         BackHandler(marked.isNotEmpty()) { marked = emptySet() }
-        Scaffold(bottomBar = { if (!((proxyPage || telegramPage || downloadPage) && tab != 2) && !(tab == 2 && (browser?.panel in listOf("tabs", "history", "filters", "bookmarks", "permissions", "console", "settings") || browser?.barHidden == true))) Tabs(tab) { tab = it; error = ""; marked = emptySet() } }) { pad ->
+        Scaffold(bottomBar = { if (!((proxyPage || telegramPage || downloadPage || legalPage != null) && tab != 2) && !(tab == 2 && (browser?.panel in listOf("tabs", "history", "filters", "bookmarks", "permissions", "console", "settings") || browser?.barHidden == true))) Tabs(tab) { tab = it; error = ""; marked = emptySet() } }) { pad ->
             if (tab == 2) {
                 val light = CouiTheme.contentColor.luminance() < 0.5f
                 fun topColor() = browser?.takeIf { it.panel == "" || it.panel == "menu" }?.page?.color
@@ -482,7 +521,12 @@ open class MainActivity : ComponentActivity() {
                 return@Scaffold
             }
             Column(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())
-                .verticalScroll(key(proxyPage, telegramPage, downloadPage) { rememberScrollState() }).padding(bottom = pad.calculateBottomPadding())) {
+                .verticalScroll(key(proxyPage, telegramPage, downloadPage, legalPage) { rememberScrollState() }).padding(bottom = pad.calculateBottomPadding())) {
+                legalPage?.takeIf { tab != 0 }?.let { (title, sections) ->
+                    PageHeader(title) { legalPage = null }
+                    LegalText(sections)
+                    return@Column
+                }
                 if (proxyPage) {
                     PageHeader("Proxy") { proxyPage = false; error = "" }
                     if (error.isNotEmpty()) Note(error)
@@ -815,6 +859,7 @@ open class MainActivity : ComponentActivity() {
                     Group(title = "Shared links") {
                         var bubble by remember { mutableStateOf(prefs.getBoolean("bubble", false)) }
                         Item(
+                            icon = { Icon(imageVector = FloatingIcon, contentDescription = null) },
                             summary = { Summary("Shared links are checked while you keep browsing") },
                             trailing = {
                                 Switch(checked = bubble, onCheckedChange = {
@@ -827,6 +872,7 @@ open class MainActivity : ComponentActivity() {
                         ) { Title("Floating icon") }
                         Divider()
                         Item(
+                            icon = { Icon(imageVector = GrabIcon, contentDescription = null) },
                             summary = { Summary("Everything behind a link, in one tap") },
                             trailing = {
                                 Switch(checked = allOn, onCheckedChange = {
@@ -835,6 +881,13 @@ open class MainActivity : ComponentActivity() {
                                 })
                             }
                         ) { Title("Grab all") }
+                    }
+                    Group(title = "Support & About") {
+                        LinkRow("Report a problem", "Tell us what isn’t working", CouiIcons.Filled.Info, "$REPO/issues/new")
+                        Divider()
+                        NavRow("Privacy Policy", "How your data is handled", CouiIcons.Filled.PrivacyLock) { legalPage = PRIVACY }
+                        Divider()
+                        NavRow("Terms and Conditions", "Rules for using Swiftlet", CouiIcons.Filled.ScanDocument) { legalPage = TERMS }
                     }
                 }
             }
@@ -1305,6 +1358,17 @@ open class MainActivity : ComponentActivity() {
         }
         if (step > 0) Action("Start again", primary = false) { step = 0; code = ""; password = "" }
     }
+
+    @Composable
+    private fun LinkRow(title: String, summary: String, image: ImageVector, url: String) = Item(
+        onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } },
+        icon = { Icon(imageVector = image, contentDescription = null) },
+        summary = { Summary(summary) },
+        trailing = {
+            Icon(imageVector = OutwardIcon, contentDescription = null,
+                tint = CouiTheme.colorScheme.onSurfaceVariant)
+        }
+    ) { Title(title) }
 
     /** Settings row that opens a sub page. */
     @Composable
