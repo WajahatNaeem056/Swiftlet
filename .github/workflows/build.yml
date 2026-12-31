@@ -1,0 +1,67 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '9.6.0' }
+      - run: pip wheel --no-deps pyaes==1.6.1 -w app/wheels
+      - run: echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > app/debug.keystore
+      - name: Build QuickJS, the JavaScript runtime yt-dlp needs for YouTube
+        run: |
+          git clone --depth 1 --branch v0.17.0 https://github.com/quickjs-ng/quickjs /tmp/qjs
+          cmake -S /tmp/qjs -B /tmp/qjs/build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON
+          cmake --build /tmp/qjs/build --target qjs_exe -j"$(nproc)"
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          cp /tmp/qjs/build/qjs app/src/main/jniLibs/arm64-v8a/libqjs.so
+      - name: Fetch aria2, the downloader for direct file and Drive links
+        run: |
+          curl -fsSL --retry 3 -o /tmp/aria2.zip https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-aarch64-linux-android-build1.zip
+          unzip -o -j /tmp/aria2.zip -d /tmp/aria2
+          echo "9397aac0de54c8c15b8166486eb80bfe27937bd6d6b6af4bb8383b155213bec1  /tmp/aria2/aria2c" | sha256sum -c -
+          install -m 755 /tmp/aria2/aria2c app/src/main/jniLibs/arm64-v8a/libaria2c.so
+          mkdir -p app/src/main/assets/licenses
+          cp /tmp/aria2/COPYING app/src/main/assets/licenses/aria2-COPYING.txt
+      - name: Build the ad block engine
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+          cd rust
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+            cargo ndk -t arm64-v8a -p 31 -o "$GITHUB_WORKSPACE/app/src/main/jniLibs" build --release --locked
+      - name: Bundle the scriptlets
+        run: |
+          git clone --filter=blob:none https://github.com/gorhill/uBlock /tmp/ubo
+          git clone --filter=blob:none https://github.com/brave/adblock-resources /tmp/brave
+          git -C /tmp/ubo checkout -q f123c705ad5d4434d61d70aaa77785b89063ddcc
+          git -C /tmp/brave checkout -q f86113be156df2728634820d8b53fbda6d7da84f
+          node tools/resources.mjs /tmp/ubo /tmp/brave app/src/main/assets/resources.json
+      - name: Build COUI with the menu checkbox after the name
+        run: |
+          git clone --depth 1 --branch v17.0.2 https://github.com/ItosEO/COUI-Kit /tmp/coui
+          python3 tools/coui-checkbox.py /tmp/coui
+          cd /tmp/coui && gradle :coui:publishToMavenLocal -PVERSION_NAME=17.0.2.1
+      - run: python -m unittest discover -s tests
+      - run: gradle assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swiftlet-apk
+          path: app/build/outputs/apk/release/app-release.apk
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts || { echo "Tag $GITHUB_REF_NAME does not match versionName"; exit 1; }
+          cp app/build/outputs/apk/release/app-release.apk "Swiftlet-$GITHUB_REF_NAME.apk"
+          gh release create "$GITHUB_REF_NAME" "Swiftlet-$GITHUB_REF_NAME.apk" --title "Swiftlet $GITHUB_REF_NAME" --generate-notes

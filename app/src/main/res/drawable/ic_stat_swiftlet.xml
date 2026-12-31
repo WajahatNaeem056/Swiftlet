@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="46" android:viewportHeight="46">
+    <!-- the launcher bird without the adaptive icon's padding, so it is readable in the status bar -->
+    <group android:translateX="-31" android:translateY="-31">
+        <path android:fillColor="#FFFFFF" android:pathData="M33.34,36.72Q40.60,51.37 51.37,53.50C50.99,46.36 49.37,39.47 47.36,34.09C49.99,36.97 52.50,40.10 54.00,43.86C55.50,40.10 58.01,36.97 60.64,34.09C58.63,39.47 57.01,46.36 56.63,53.50Q67.40,51.37 74.66,36.72C71.91,51.37 66.27,60.14 58.01,62.77C58.01,67.65 56.88,71.15 54.00,73.53C51.25,71.15 49.99,67.65 49.99,62.77C41.73,60.14 36.09,51.37 33.34,36.72Z" />
+    </group>
+</vector>
