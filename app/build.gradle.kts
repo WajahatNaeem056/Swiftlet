@@ -23,6 +23,9 @@ android {
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")?.ifEmpty { null } ?: "android"
+            keyAlias = System.getenv("KEY_ALIAS")?.ifEmpty { null } ?: "AndroidDebugKey"
+            keyPassword = System.getenv("KEY_PASSWORD")?.ifEmpty { null } ?: "android"
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true

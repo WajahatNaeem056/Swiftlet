@@ -53,6 +53,10 @@ jobs:
           cd /tmp/coui && gradle :coui:publishToMavenLocal -PVERSION_NAME=17.0.2.1
       - run: python -m unittest discover -s tests
       - run: gradle assembleRelease
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: swiftlet-apk
