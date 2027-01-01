@@ -251,17 +251,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     var jump by mutableStateOf<Jump?>(null)
     private var wantsFrom: Any? = null         // the page request behind the permission dialog
     var login by mutableStateOf<Login?>(null)          // a site asking for a name and password
-    var barHidden by mutableStateOf(false)     // address and bottom bars, hidden while reading down
+    var barHidden by mutableStateOf(false)     // address and bottom bars; they stay while scrolling
         private set
-    private var barMoved = 0L
-
-    private fun hideBar(hide: Boolean) {
-        val now = System.currentTimeMillis()
-        // resizing the page scrolls it a little, so wait before switching again
-        if (hide == barHidden || now - barMoved < 400) return
-        barHidden = hide
-        barMoved = now
-    }
     var panel by mutableStateOf("")            // "", "menu", "tabs", "history", "filters" or "bookmarks"
     var ownHome by mutableStateOf(prefs.getString("home", "")!!)
         private set
@@ -362,9 +353,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         // dark pages when the phone is in dark mode, like other browsers
         if (android.os.Build.VERSION.SDK_INT >= 33) web.settings.isAlgorithmicDarkeningAllowed = true
         if (desktop) web.settings.userAgentString = desktopAgent()
-        web.setOnScrollChangeListener { _, _, y, _, old ->
-            if (y - old > 12) hideBar(true) else if (old - y > 12 || y == 0) hideBar(false)
-        }
         web.setOnTouchListener { _, e ->
             if (e.action == MotionEvent.ACTION_DOWN) heldAt = IntOffset(e.x.toInt(), e.y.toInt())
             if (e.action == MotionEvent.ACTION_UP && e.eventTime - e.downTime < 300) {
@@ -1786,6 +1774,13 @@ fun BrowserPage(
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (tab.address == HOME_PAGE) Box(Modifier.weight(1f).height(40.dp))
                 else {
+                Box(Modifier.padding(end = 4.dp).size(40.dp).clip(CircleShape)
+                    .clickable { focus.clearFocus(); browser.go(browser.home) }
+                    .semantics { contentDescription = "Home" },
+                    contentAlignment = Alignment.Center) {
+                    Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_home),
+                        contentDescription = null, modifier = Modifier.size(22.dp))
+                }
                 // a slim field: the kit's own is taller than a browser bar needs
                 TextField(
                     state = field,
