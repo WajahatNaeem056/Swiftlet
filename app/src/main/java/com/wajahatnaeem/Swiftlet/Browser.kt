@@ -87,6 +87,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.text.TextRange
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -1449,6 +1453,11 @@ private fun Suggestions(browser: Browser) {
             }
         }
     }
+    val here = browser.page.address
+    if (typed.isEmpty() && here.startsWith("http")) Line("Copy link", Uri.parse(here).host ?: here) {
+        clipboard.setPrimaryClip(ClipData.newPlainText("link", here))
+        focus.clearFocus()
+    }
     // read only when tapped, so that Android does not report a paste on every focus
     if (typed.isEmpty() && clipboard.hasPrimaryClip()) Line("Open copied text", "") {
         clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { open(it) }
@@ -1517,7 +1526,16 @@ fun BrowserPage(
     val surface = CouiPageDefaults.themeColors().card
     val light = CouiTheme.contentColor.luminance() < 0.5f
     val tab = browser.page
-    var typed by remember(tab, tab.address) { mutableStateOf(if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) "" else tab.address) }
+    val shown = if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) "" else tab.address
+    val field = remember(tab, tab.address) { TextFieldState(shown) }
+    var editing by remember(field) { mutableStateOf(false) }
+    // the address is selected on focus: typing replaces it, and it can be copied
+    LaunchedEffect(field, editing) {
+        if (!editing) return@LaunchedEffect
+        kotlinx.coroutines.delay(50)    // after the tap has placed the cursor
+        field.edit { selection = TextRange(0, length) }
+        snapshotFlow { field.text.toString() }.collect { browser.query = if (it == shown) "" else it }
+    }
     val listed = playlist != null && tab.address.isNotEmpty() && onSite(tab.address, listOf("youtube.com")) &&
         !Uri.parse(tab.address).getQueryParameter("list").isNullOrEmpty()
     val page = tab.address.takeIf { it.isNotEmpty() && onSite(it, SOCIAL) && (listed || VIDEO_PAGE.containsMatchIn(it)) }
@@ -1682,7 +1700,9 @@ fun BrowserPage(
             browser.finding -> browser.closeFind()
             browser.panel.isNotEmpty() -> browser.panel = ""
             browser.open -> browser.open = false
-            !browser.back() -> if (browser.incognito) quitting = true else exit()
+            // as in Chrome: with no page to go back to, the app is put away
+            !browser.back() -> if (browser.incognito) quitting = true
+                else (context as? android.app.Activity)?.moveTaskToBack(true)
         }
     }
     if (browser.panel in listOf("history", "filters", "bookmarks", "permissions", "console", "settings")) {
@@ -1709,13 +1729,14 @@ fun BrowserPage(
                 else {
                 // a slim field: the kit's own is taller than a browser bar needs
                 TextField(
-                    value = typed, onValueChange = { typed = it; browser.query = it },
+                    state = field,
                     modifier = Modifier.weight(1f).height(40.dp).clip(CouiCapsuleShape)
                         .onFocusChanged {
-                            if (it.isFocused) { typed = ""; browser.query = "" }
+                            editing = it.isFocused
+                            if (it.isFocused) browser.query = ""
                             else if (browser.query != null) {
                                 browser.query = null
-                                typed = if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) "" else tab.address
+                                field.setTextAndPlaceCursorAtEnd(shown)
                             }
                         }
                         // the card colour vanishes on a tinted page, so tint the field from the text colour
@@ -1724,10 +1745,10 @@ fun BrowserPage(
                     textStyle = TextStyle(fontSize = 15.sp),
                     placeholder = if (browser.incognito) "Private: search or type address" else "Search or type address",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { val to = typed; focus.clearFocus(); browser.go(to) })
+                    onKeyboardAction = { val to = field.text.toString(); focus.clearFocus(); browser.go(to) }
                 )
-                if (!browser.query.isNullOrEmpty()) Box(Modifier.size(36.dp).clip(CircleShape)
-                    .clickable { typed = ""; browser.query = "" }.semantics { contentDescription = "Clear" },
+                if (editing && field.text.isNotEmpty()) Box(Modifier.size(36.dp).clip(CircleShape)
+                    .clickable { field.clearText() }.semantics { contentDescription = "Clear" },
                     contentAlignment = Alignment.Center) { Label("\u2715", size = 16) }
                 }
                 Box(Modifier.padding(start = 4.dp).size(40.dp).clip(CircleShape).clickable { browser.openTabs() }
