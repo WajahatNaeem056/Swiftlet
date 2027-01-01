@@ -15,6 +15,8 @@ import androidx.compose.ui.layout.layout
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.button.Button
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import com.itos.coui.dialog.CouiSingleChoiceItem
 import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.icon.Icon
@@ -1590,7 +1592,60 @@ fun BrowserPage(
         browser.wanted?.let { browser.wanted = null; browser.share(it); youtube(it) }
     }
 
+    // a file found on the page opens the same card as a tapped download
+    fun ask(url: String) { browser.open = false; browser.asked = Asked(url, fileName(url, null, null), 0) }
+    LaunchedEffect(browser.open, tab.found.size) {
+        if (browser.open && items.size == 1 && tab.found.size == 1) ask(tab.found[0])
+    }
+
+    // several files: choose one in the same card, then the download card takes over
+    if (browser.open && !(items.size == 1 && tab.found.size == 1)) Dialog(
+        onDismissRequest = { browser.open = false },
+        confirmAction = CouiDialogAction("Cancel", { browser.open = false })
+    ) {
+        val faint = CouiTheme.colorScheme.onSurfaceVariant
+        Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+            Label("Download file", Modifier.padding(top = 16.dp, bottom = 12.dp), size = 20)
+            items.forEach { url ->
+                val uri = Uri.parse(url)
+                Column(Modifier.fillMaxWidth().clickable {
+                    if (url in tab.found) ask(url)
+                    else {
+                        browser.open = false
+                        browser.share(url)
+                        download(url)
+                        Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
+                    }
+                }.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BasicText(uri.lastPathSegment ?: url, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = CouiTheme.contentColor, fontSize = 16.sp))
+                    Label(uri.host.orEmpty(), size = 13, color = faint)
+                    Divider()
+                }
+            }
+        }
+    }
+
     browser.asked?.let { file ->
+        // a found link does not say its size, so ask the server (not from a private window)
+        var size by remember(file) { mutableStateOf(file.size) }
+        val agent = tab.web.settings.userAgentString
+        LaunchedEffect(file) {
+            if (file.size <= 0 && !browser.incognito) size = withContext(Dispatchers.IO) {
+                runCatching {
+                    val link = java.net.URL(file.url).openConnection() as java.net.HttpURLConnection
+                    try {
+                        link.requestMethod = "HEAD"
+                        link.connectTimeout = 8000
+                        link.readTimeout = 8000
+                        link.setRequestProperty("User-Agent", agent)
+                        link.setRequestProperty("Accept-Encoding", "identity")
+                        android.webkit.CookieManager.getInstance().getCookie(file.url)?.let { link.setRequestProperty("Cookie", it) }
+                        if (link.responseCode == 200) link.contentLengthLong else 0L
+                    } finally { link.disconnect() }
+                }.getOrDefault(0L)
+            }
+        }
         // the name is edited without its type, which is shown beside it
         val type = file.name.substringAfterLast('.', "")
         var name by remember(file) { mutableStateOf(if (type.isEmpty()) file.name else file.name.dropLast(type.length + 1)) }
@@ -1628,9 +1683,9 @@ fun BrowserPage(
                     }
                 }
                 // 1024-based like download managers; the site may not say the size at all
-                Label(if (file.size <= 0) "Size unknown" else (if (file.size < 1L shl 30)
-                    "%.2fMB".format(file.size / 1048576.0) else "%.2fGB".format(file.size / 1073741824.0)) +
-                    " (${file.size} bytes)", size = 14, color = faint)
+                Label(if (size <= 0) "Size unknown" else (if (size < 1L shl 30)
+                    "%.2fMB".format(size / 1048576.0) else "%.2fGB".format(size / 1073741824.0)) +
+                    " (${size} bytes)", size = 14, color = faint)
                 Label("Save to Download/Swiftlet · " + Formatter.formatFileSize(context, free) + " free",
                     size = 13, color = faint)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1863,29 +1918,6 @@ fun BrowserPage(
                     line(at(0f, -13f), tip)
                     line(at(-9.5f, 2.5f), tip)
                     line(at(9.5f, 2.5f), tip)
-                }
-            }
-            if (browser.open) Column(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = bottom).fillMaxWidth().heightIn(max = 340.dp)
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    // the card colour is see-through, so make it solid or the page shows behind the text
-                    .background(surface.compositeOver(if (light) Color.White else Color.Black))
-                    .verticalScroll(rememberScrollState()).padding(16.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Tap to download", Modifier.weight(1f), size = 18)
-                    Tool("✕") { browser.open = false }
-                }
-                items.forEach { url ->
-                    Column(Modifier.fillMaxWidth().clickable {
-                        browser.open = false
-                        browser.share(url)
-                        download(url)
-                        Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
-                    }.padding(vertical = 10.dp)) {
-                        Label(Uri.parse(url).lastPathSegment ?: url)
-                        Label(url, size = 12, color = CouiTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
             }
         }
