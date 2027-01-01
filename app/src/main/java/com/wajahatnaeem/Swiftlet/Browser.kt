@@ -62,6 +62,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
@@ -73,6 +74,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ContentScale
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -94,6 +96,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -184,13 +188,26 @@ private fun copySettings(context: Context, into: android.content.SharedPreferenc
 private val ENGINES = linkedMapOf("Google" to "https://www.google.com/search?q=",
     "DuckDuckGo" to "https://duckduckgo.com/?q=", "Bing" to "https://www.bing.com/search?q=")
 
+/** The built-in start page. ".invalid" never resolves; the WebView gets an empty page and Compose draws over it. */
+internal const val HOME_PAGE = "https://swiftlet.invalid/"
+// Google's own favicon is tiny and blurs when scaled up; this is its 128px transparent "G"
+private const val GOOGLE_HOST = "www.google.com"
+private const val GOOGLE_ICON = "https://www.google.com/images/branding/googleg/1x/googleg_standard_color_128dp.png"
+private const val YOUTUBE_ICON = "https://www.gstatic.com/youtube/img/branding/favicon/favicon_192x192.png"
+private val SHARP_ICONS = mapOf(GOOGLE_HOST to GOOGLE_ICON,
+    "www.youtube.com" to YOUTUBE_ICON, "m.youtube.com" to YOUTUBE_ICON)
+
+/** Top of the start page's gradient, also painted behind the status bar. */
+internal fun homeTint(light: Boolean) = if (light) Color(0xFFE0EDFF) else Color(0xFF00305A)
+
 /** One tab: its own page and the files found on it. */
 class Page(val web: WebView, var pending: String?) {
     var state: String? = null                            // saved back/forward list
+    var id = java.util.UUID.randomUUID().toString()
+    var opener = ""                                      // id of the tab that opened this one
     val trail = mutableListOf<String>()                  // pages reached by a tap, for Back
     var link = ""                                        // where the tapped link points
     var linkAt = 0L
-    var homed = ""                                       // site whose home page Back already opened
     var tapped = 0L
     var cut = false                                      // web history no longer matches trail
     var blocked by mutableIntStateOf(0)
@@ -273,6 +290,35 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     val marks = mutableStateListOf<Mark>().apply { addAll(marksFromJson(prefs.getString("marks", "[]")!!)) }
     val closed = mutableStateListOf<Mark>().apply { addAll(marksFromJson(prefs.getString("closed", "[]")!!)) }
     var editing by mutableStateOf<Mark?>(null)
+    var query by mutableStateOf<String?>(null)   // what is in a search field while it has the focus
+    val shortcuts = mutableStateListOf<Mark>().apply { addAll(marksFromJson(prefs.getString("shortcuts", null)
+        ?: marksToJson(listOf(Mark("https://m.facebook.com/", "Facebook"), Mark("https://m.youtube.com/", "YouTube"),
+            Mark("https://www.google.com/", "Google"), Mark("https://x.com/", "X"))).toString())) }
+
+    fun addShortcut(name: String, address: String) {
+        val typed = address.trim()
+        if (typed.isEmpty()) return
+        val url = if ("://" in typed) typed else "https://$typed"
+        if (!url.startsWith("http")) return
+        shortcuts.add(Mark(url, name.ifBlank { Uri.parse(url).host ?: url }))
+        saveShortcuts()
+    }
+
+    fun removeShortcut(item: Mark) { shortcuts.remove(item); saveShortcuts() }
+
+    private fun saveShortcuts() {
+        if (!incognito) prefs.edit().putString("shortcuts", marksToJson(shortcuts).toString()).apply()
+    }
+
+    fun voice() {
+        onPicked = { data ->
+            data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { go(it) }
+        }
+        runCatching {
+            pick(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(
+                android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+        }.onFailure { Toast.makeText(context, "Voice search is not available", Toast.LENGTH_SHORT).show() }
+    }
     var wants by mutableStateOf<Wanted?>(null)  // a site asking for camera, microphone or location
     private var onPicked: ((Intent?) -> Unit)? = null
     var blockAds by mutableStateOf(prefs.getBoolean("ads", true))
@@ -290,8 +336,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     var unsafe by mutableStateOf("")           // a site Safe Browsing stopped
     var permissionChange by mutableIntStateOf(0)
         private set
-    /** The chosen search engine's front page. */
-    val home get() = ownHome.ifEmpty { ENGINES.getValue(engine).substringBefore("search?").substringBefore("?") }
+    /** The person's own homepage, else the built-in start page. */
+    val home get() = ownHome.ifEmpty { HOME_PAGE }
     var popups by mutableStateOf(prefs.getBoolean("popups", true))
         private set
     var allowed by mutableStateOf(prefs.getStringSet("allowed", emptySet())!!.toSet())
@@ -309,7 +355,11 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             for (i in 0 until h.length()) h.getJSONObject(i).let { history.add(Visit(it.getString("u"), it.getString("t"), it.optLong("w"))) }
             val t = JSONArray(prefs.getString("tabs", "[]"))
             val states = JSONArray(prefs.getString("states", "[]"))
+            val ids = JSONArray(prefs.getString("ids", "[]"))
+            val openers = JSONArray(prefs.getString("openers", "[]"))
             for (i in 0 until t.length()) tabs.add(create(t.getString(i)).also { p ->
+                p.id = ids.optString(i).ifEmpty { p.id }
+                p.opener = openers.optString(i)
                 p.state = states.optString(i).ifEmpty { null }
             })
         }
@@ -385,6 +435,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (request.url.toString() == HOME_PAGE)
+                    return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream("<title>Home</title>".toByteArray()))
                 if (blocking(tab) && !request.isForMainFrame) {
                     val type = AdBlock.typeOf(request.requestHeaders["Accept"] ?: "", request.url.path ?: "")
                     AdBlock.verdict(request.url.toString(), tab.address, type)?.let { redirect ->
@@ -438,7 +490,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
             override fun onPageFinished(view: WebView, url: String) {
                 readColor(tab, view)
-                if (!url.startsWith("http")) return
+                if (!url.startsWith("http") || url == HOME_PAGE) return
                 if (onSite(url, listOf("youtube.com"))) view.evaluateJavascript(PLAYLIST_BUTTONS, null)
                 view.evaluateJavascript("document.documentElement.lang") { answer ->
                     tab.source = answer.trim('"').substringBefore('-').lowercase()
@@ -553,6 +605,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         fun accept() {
             val child = create("")
             child.pending = null       // the page that asked loads it, keeping window.opener
+            child.opener = from.id
             tabs.add(child)
             show(tabs.lastIndex)
             transport.webView = child.web
@@ -663,6 +716,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         crashedAt[url] = now
         val fresh = create(url).also {
             it.state = old.state
+            it.id = old.id
+            it.opener = old.opener
             it.trail.addAll(old.trail)
             it.title = old.title
             it.icon = old.icon
@@ -751,7 +806,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     fun toggleMark() {
         if (marked()) marks.removeAll { it.url == page.address }
-        else if (page.address.startsWith("http")) marks.add(0, Mark(page.address, page.title.ifEmpty { page.address }))
+        else if (page.address.startsWith("http") && page.address != HOME_PAGE) marks.add(0, Mark(page.address, page.title.ifEmpty { page.address }))
         saveMarks()
     }
 
@@ -768,7 +823,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         newTab(last.url)
     }
 
-    /** An empty address goes back to the search engine's front page. */
+    /** An empty address goes back to the built-in start page. */
     fun setHomePage(url: String) {
         if (url.isNotEmpty() && !url.startsWith("http")) return
         ownHome = url
@@ -827,7 +882,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         val web = tab.web
         if (tab.trail.size < 2) {
             if (!tab.cut && web.canGoBack()) { web.goBack(); return true }
-            return siteHome(tab)
+            return closeChild()
         }
         tab.trail.removeAt(tab.trail.lastIndex)
         val url = tab.trail.last()
@@ -836,17 +891,13 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         return true
     }
 
-    /** With nothing to go back to, Back opens the site's home page once before leaving. */
-    private fun siteHome(tab: Page): Boolean {
-        val uri = Uri.parse(tab.address)
-        val host = uri.host ?: return false
-        if (tab.homed == host || (uri.path.orEmpty().trim('/').isEmpty() && uri.query == null)) return false
-        val home = "${uri.scheme}://$host/"
-        tab.homed = host
-        tab.cut = true
-        tab.trail.clear()
-        tab.trail.add(home)
-        tab.web.loadUrl(home)
+    /** With no history left, a tab opened by another tab closes and that tab is shown again. */
+    private fun closeChild(): Boolean {
+        val opener = tabs.indexOfFirst { it.id == page.opener }
+        if (opener < 0) return false
+        val child = current
+        show(opener)
+        close(child)
         return true
     }
 
@@ -860,13 +911,37 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     private fun iconFile(host: String) = java.io.File(context.filesDir, "icons/$host.png")
 
     private fun keepIcon(host: String, icon: Bitmap) {
-        if (host.isEmpty()) return
+        // a page's small favicon must not replace a sharper icon already kept
+        if (host.isEmpty() || icon.width < iconWidth(host)) return
         icons[host] = icon.asImageBitmap()
         if (incognito) return
         runCatching {
             iconFile(host).apply { parentFile?.mkdirs() }.outputStream()
                 .use { icon.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    private fun iconWidth(host: String) = icons[host]?.width ?: android.graphics.BitmapFactory.Options().run {
+        inJustDecodeBounds = true
+        android.graphics.BitmapFactory.decodeFile(iconFile(host).path, this)
+        outWidth.coerceAtLeast(0)
+    }
+
+    /** Gets a shortcut's icon from the site itself, once. Not in a private window. */
+    suspend fun fetchIcon(address: String) {
+        val host = Uri.parse(address).host ?: return
+        val sharp = SHARP_ICONS[host]
+        if (incognito || iconWidth(host) >= (if (sharp != null) 96 else 1)) return
+        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            listOfNotNull(sharp, "https://$host/apple-touch-icon.png",
+                "https://$host/favicon.ico").firstNotNullOfOrNull { address ->
+                runCatching {
+                    val c = java.net.URL(address).openConnection().apply { connectTimeout = 8000; readTimeout = 8000 }
+                    c.getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
+        }
+        if (found != null) keepIcon(host, found)
     }
 
     /** The saved icon of a site, or null if it was never visited since icons are kept. */
@@ -944,7 +1019,14 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         if (!incognito) prefs.edit()
             .putString("states", JSONArray(tabs.map { it.state ?: "" }).toString())
             .putString("tabs", JSONArray(tabs.map { it.address }).toString())
+            .putString("ids", JSONArray(tabs.map { it.id }).toString())
+            .putString("openers", JSONArray(tabs.map { it.opener }).toString())
             .putInt("current", current).apply()
+    }
+
+    fun wipeHistory() {
+        history.clear()
+        saveHistory()
     }
 
     fun forget(visit: Visit) {
@@ -982,6 +1064,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     fun show(index: Int) {
         closeFind()
+        query = null
         snap()
         barHidden = false
         current = index.coerceIn(0, tabs.lastIndex)
@@ -991,7 +1074,15 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     }
 
     fun newBackgroundTab(url: String) {
-        tabs.add(create(url))
+        tabs.add(create(url).also { it.opener = page.id })
+        save()
+    }
+
+    /** A tab opened from a link on the current page; Back closes it and returns there. */
+    fun openChild(url: String) {
+        val from = page.id
+        newTab(url)
+        page.opener = from
         save()
     }
 
@@ -1002,7 +1093,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     fun close(index: Int) {
         val gone = tabs.removeAt(index)
-        if (gone.address.startsWith("http")) {
+        if (gone.address.startsWith("http") && gone.address != HOME_PAGE) {
             closed.add(0, Mark(gone.address, gone.title))
             while (closed.size > 10) closed.removeAt(closed.lastIndex)
             saveMarks()
@@ -1068,7 +1159,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     /** The page as one .mht file in Download/Swiftlet. */
     fun savePage() {
-        if (!page.address.startsWith("http")) return
+        if (!page.address.startsWith("http") || page.address == HOME_PAGE) return
         val folder = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Swiftlet")
         folder.mkdirs()
         val name = page.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").trim().trimStart('.').take(60).ifEmpty { "page" }
@@ -1086,7 +1177,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         engine = name
         prefs.edit().putString("engine", engine).apply()
         panel = ""
-        go(home)            // show the new engine's page at once
+        if (ownHome.isEmpty() && page.address != HOME_PAGE) go(home)
     }
 
     fun clearData() {
@@ -1174,6 +1265,27 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         if (autoTranslate && page.translation == Translation.OFFER) startTranslation(language)
     }
 
+    /** What was searched for, newest first; only the last four are shown. */
+    val searches = mutableStateListOf<String>().apply {
+        val saved = JSONArray(prefs.getString("searches", "[]"))
+        for (i in 0 until saved.length()) add(saved.getString(i))
+    }
+
+    private fun noteSearch(text: String) {
+        if (incognito) return
+        searches.remove(text)
+        searches.add(0, text)
+        while (searches.size > 4) searches.removeAt(searches.lastIndex)
+        saveSearches()
+    }
+
+    private fun saveSearches() = prefs.edit().putString("searches", JSONArray(searches.toList()).toString()).apply()
+
+    fun clearSearches() {
+        searches.clear()
+        if (!incognito) saveSearches()
+    }
+
     fun go(typed: String) {
         val text = typed.trim()
         if (text.isEmpty()) return
@@ -1183,12 +1295,182 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             Regex("^[A-Za-z0-9-]+:\\d{1,5}(/.*)?$").matches(text) -> "http://$text"
             Regex("^localhost(:\\d+)?(/.*)?$").matches(text) -> "http://$text"
             "." in text && " " !in text -> "https://$text"
-            else -> ENGINES.getValue(engine) + Uri.encode(text)
+            else -> ENGINES.getValue(engine) + Uri.encode(text).also { noteSearch(text) }
         }
         page.address = url
         page.tapped = System.currentTimeMillis()
         page.web.loadUrl(url)
     }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun HomePage(browser: Browser) {
+    val light = CouiTheme.contentColor.luminance() < 0.5f
+    val top = homeTint(light)
+    var text by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<Mark?>(null) }
+    val focus = LocalFocusManager.current
+    Column(Modifier.fillMaxSize()
+        .background(androidx.compose.ui.graphics.Brush.verticalGradient(
+            0f to if (browser.query == null) top else CouiTheme.colorScheme.background, (if (light) 0.3f else 0.45f) to CouiTheme.colorScheme.background))
+        .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = if (browser.query == null) 150.dp else 12.dp, bottom = 120.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        if (browser.query == null) Label("Swiftlet", size = 48)
+        Row(Modifier.fillMaxWidth().height(48.dp).then(if (light) Modifier.shadow(6.dp, CouiCapsuleShape).background(Color.White, CouiCapsuleShape)
+            else Modifier.background(CouiPageDefaults.themeColors().card, CouiCapsuleShape))
+            .padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val faint = CouiTheme.contentColor.copy(alpha = 0.6f)
+            val engineUrl = ENGINES.getValue(browser.engine)
+            val engineIcon = browser.iconOf(Uri.parse(engineUrl).host ?: "")
+            androidx.compose.runtime.LaunchedEffect(engineUrl) { browser.fetchIcon(engineUrl) }
+            if (engineIcon != null) androidx.compose.foundation.Image(
+                remember(engineIcon) { if (browser.engine.contains("google", true)) noWhite(engineIcon) else engineIcon },
+                null, Modifier.size(22.dp))
+            else Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_search), contentDescription = null, tint = faint)
+            TextField(value = text, onValueChange = { text = it; browser.query = it },
+                modifier = Modifier.weight(1f).background(Color.Transparent).onFocusChanged {
+                    if (it.isFocused) browser.query = text
+                    else if (browser.query != null) browser.query = null
+                },
+                placeholder = "Search or enter a URL",
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                textStyle = TextStyle(fontSize = 15.sp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); browser.go(text) }))
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable { browser.voice() }, contentAlignment = Alignment.Center) {
+                Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_mic), contentDescription = "Voice search", tint = faint)
+            }
+            if (browser.query != null) Label("Search", Modifier.clickable { focus.clearFocus(); browser.go(text) }
+                .padding(horizontal = 10.dp, vertical = 8.dp), color = faint)
+        }
+        if (browser.query != null) Column { Suggestions(browser) }
+        else (browser.shortcuts + null).chunked(5).forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { saved ->
+                    // the built-in Google shortcut follows the chosen search engine
+                    val item = if (saved?.title == "Google" && saved.url == "https://www.google.com/")
+                        Mark(ENGINES.getValue(browser.engine).substringBefore("search?").substringBefore("?"), browser.engine)
+                        else saved
+                    Column(Modifier.weight(1f).combinedClickable(
+                        onClick = { if (item == null) adding = true else browser.go(item.url) },
+                        onLongClick = { removing = saved }),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val icon = item?.let { browser.iconOf(Uri.parse(it.url).host ?: "") }
+                        androidx.compose.runtime.LaunchedEffect(item?.url) { item?.let { browser.fetchIcon(it.url) } }
+                        Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(CouiPageDefaults.themeColors().card),
+                            contentAlignment = Alignment.Center) {
+                            // the sharp Google "G" is transparent, so it gets its white disc here
+                            val disc = icon != null && icon.width >= 96 && item?.url?.let { Uri.parse(it).host } == GOOGLE_HOST
+                            if (icon != null) androidx.compose.foundation.Image(icon, null, Modifier.size(36.dp)
+                                .clip(if (disc) CircleShape else RoundedCornerShape(8.dp))
+                                .then(if (disc) Modifier.background(Color.White).padding(6.dp) else Modifier))
+                            else Label(item?.title?.take(1) ?: "+", size = 24)
+                        }
+                        Label(item?.title ?: "Add", size = 12, color = CouiTheme.contentColor.copy(alpha = 0.65f))
+                    }
+                }
+                repeat(5 - row.size) { Box(Modifier.weight(1f)) }
+            }
+        }
+    }
+    if (adding) {
+        var name by remember { mutableStateOf("") }
+        var url by remember { mutableStateOf("") }
+        Dialog(onDismissRequest = { adding = false },
+            confirmAction = CouiDialogAction("Add", { browser.addShortcut(name, url); adding = false },
+                style = CouiButtonStyle.Primary),
+            dismissAction = CouiDialogAction("Cancel", { adding = false })) {
+            Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Label("Add shortcut", size = 20)
+                TextField(value = name, onValueChange = { name = it }, placeholder = "Name", modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(CouiTheme.contentColor.copy(alpha = 0.08f)))
+                TextField(value = url, onValueChange = { url = it }, placeholder = "Address", modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(CouiTheme.contentColor.copy(alpha = 0.08f)))
+            }
+        }
+    }
+    removing?.let { item ->
+        Dialog(onDismissRequest = { removing = null }, title = "Remove shortcut?",
+            message = if (item.title == "Google" && item.url == "https://www.google.com/") browser.engine else item.title,
+            confirmAction = CouiDialogAction("Remove", { browser.removeShortcut(item); removing = null },
+                style = CouiButtonStyle.Primary),
+            dismissAction = CouiDialogAction("Cancel", { removing = null }))
+    }
+}
+
+/** Copied text, then history and bookmarks that match what is being typed. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun Suggestions(browser: Browser) {
+    val typed = browser.query?.trim() ?: return
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    fun open(to: String) { focus.clearFocus(); browser.go(to) }
+    BackHandler { focus.clearFocus() }
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    val found = (browser.history.map { it.title to it.url } + browser.marks.map { it.title to it.url })
+        .filter { (title, url) -> url != HOME_PAGE && (title.contains(typed, true) || url.contains(typed, true)) }
+        .distinctBy { it.second }.take(if (typed.isEmpty()) 0 else 5)
+    val faint = CouiTheme.contentColor.copy(alpha = 0.6f)
+    var wiping by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label("History", Modifier.weight(1f), size = 18)
+        if (browser.searches.isNotEmpty()) Box(Modifier.size(44.dp).clip(CircleShape).clickable { wiping = true },
+            contentAlignment = Alignment.Center) {
+            Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_trash), contentDescription = "Clear searches", tint = faint)
+        }
+    }
+    @Composable
+    fun Line(title: String, under: String, tap: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = tap)
+        .padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        // "under" is the site's host; the rows without one are searches
+        val icon = if (under.isEmpty()) null else browser.iconOf(under)
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            if (icon != null) androidx.compose.foundation.Image(icon, null, Modifier.fillMaxSize())
+            else if (under.isEmpty()) Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_search),
+                contentDescription = null, tint = faint)
+            else Label(under.removePrefix("www.").removePrefix("m.").take(1).uppercase(), size = 16, color = faint)
+        }
+        Column(Modifier.weight(1f)) {
+            Label(title)
+            if (under.isNotEmpty()) Label(under, size = 13, color = faint)
+        }
+    }
+    if (typed.isEmpty()) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        browser.searches.forEach { word ->
+            Box(Modifier.clip(CouiCapsuleShape).background(CouiTheme.contentColor.copy(alpha = 0.1f))
+                .clickable { open(word) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Label(if (word.length > 22) word.take(22) + "\u2026" else word, size = 13)
+            }
+        }
+    }
+    // read only when tapped, so that Android does not report a paste on every focus
+    if (typed.isEmpty() && clipboard.hasPrimaryClip()) Line("Open copied text", "") {
+        clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { open(it) }
+    }
+    if (typed.isNotEmpty()) Line("Search \u201C$typed\u201D", "") { open(typed) }
+    found.forEach { (title, url) -> Line(title.ifEmpty { url }, Uri.parse(url).host ?: url) { open(url) } }
+    if (wiping) Dialog(onDismissRequest = { wiping = false }, title = "Clear searches?",
+        message = "Your recent searches will be removed.",
+        confirmAction = CouiDialogAction("Clear", { browser.clearSearches(); wiping = false }, style = CouiButtonStyle.Primary),
+        dismissAction = CouiDialogAction("Cancel", { wiping = false }))
+}
+
+/** Google's icon comes on a white disc; only its colours are wanted in the search bar. */
+private fun noWhite(icon: ImageBitmap): ImageBitmap {
+    val copy = icon.asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, true) ?: return icon
+    val pixels = IntArray(copy.width * copy.height)
+    copy.getPixels(pixels, 0, copy.width, 0, 0, copy.width, copy.height)
+    for (i in pixels.indices) pixels[i].let {
+        if (minOf(it shr 16 and 255, it shr 8 and 255, it and 255) > 225) pixels[i] = 0
+    }
+    copy.setPixels(pixels, 0, copy.width, 0, 0, copy.width, copy.height)
+    return copy.asImageBitmap()
 }
 
 @Composable
@@ -1219,6 +1501,7 @@ private const val PAGE_COLOR = """(function(){
 
 /** Reads the colour a page uses, so the top bar can continue it as Chrome does. */
 private fun readColor(tab: Page, view: WebView) = view.evaluateJavascript(PAGE_COLOR) { answer ->
+    if (tab.address == HOME_PAGE) return@evaluateJavascript      // the start page sets its own tint
     val rgb = Regex("""rgba?\((\d+), (\d+), (\d+)""").find(answer)?.destructured
     tab.color = rgb?.let { (r, g, b) -> Color(r.toInt(), g.toInt(), b.toInt()) }
 }
@@ -1383,16 +1666,14 @@ fun BrowserPage(
             }
         }
     }
+    // a private window loses its tabs on leaving, so that one still asks
     var quitting by remember { mutableStateOf(false) }
     if (quitting) Dialog(
         onDismissRequest = { quitting = false },
-        title = "Quit browser?",
-        message = "All open tabs will be closed.",
-        confirmAction = CouiDialogAction("Yes", {
-            quitting = false
-            browser.closeAll()
-            exit()
-        }, style = CouiButtonStyle.Primary),
+        title = "Close private window?",
+        message = "All private tabs will be closed.",
+        confirmAction = CouiDialogAction("Yes", { quitting = false; browser.closeAll(); exit() },
+            style = CouiButtonStyle.Primary),
         dismissAction = CouiDialogAction("No", { quitting = false })
     )
     BackHandler {
@@ -1401,7 +1682,7 @@ fun BrowserPage(
             browser.finding -> browser.closeFind()
             browser.panel.isNotEmpty() -> browser.panel = ""
             browser.open -> browser.open = false
-            !browser.back() -> quitting = true
+            !browser.back() -> if (browser.incognito) quitting = true else exit()
         }
     }
     if (browser.panel in listOf("history", "filters", "bookmarks", "permissions", "console", "settings")) {
@@ -1420,21 +1701,35 @@ fun BrowserPage(
     ) { Label(sign, size = 22) }
 
     Column(modifier) {
-        AnimatedVisibility(!browser.barHidden || browser.panel == "menu",
+        AnimatedVisibility((!browser.barHidden || browser.panel == "menu") &&
+            !(browser.query != null && tab.address == HOME_PAGE),      // searching takes the whole start page
             enter = expandVertically(), exit = shrinkVertically()) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (tab.address == HOME_PAGE) Box(Modifier.weight(1f).height(40.dp))
+                else {
                 // a slim field: the kit's own is taller than a browser bar needs
                 TextField(
-                    value = typed, onValueChange = { typed = it },
+                    value = typed, onValueChange = { typed = it; browser.query = it },
                     modifier = Modifier.weight(1f).height(40.dp).clip(CouiCapsuleShape)
+                        .onFocusChanged {
+                            if (it.isFocused) { typed = ""; browser.query = "" }
+                            else if (browser.query != null) {
+                                browser.query = null
+                                typed = if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) "" else tab.address
+                            }
+                        }
                         // the card colour vanishes on a tinted page, so tint the field from the text colour
                         .background(if (tab.color == null) surface else CouiTheme.contentColor.copy(alpha = 0.1f)),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     textStyle = TextStyle(fontSize = 15.sp),
                     placeholder = if (browser.incognito) "Private: search or type address" else "Search or type address",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { focus.clearFocus(); browser.go(typed) })
+                    keyboardActions = KeyboardActions(onGo = { val to = typed; focus.clearFocus(); browser.go(to) })
                 )
+                if (!browser.query.isNullOrEmpty()) Box(Modifier.size(36.dp).clip(CircleShape)
+                    .clickable { typed = ""; browser.query = "" }.semantics { contentDescription = "Clear" },
+                    contentAlignment = Alignment.Center) { Label("\u2715", size = 16) }
+                }
                 Box(Modifier.padding(start = 4.dp).size(40.dp).clip(CircleShape).clickable { browser.openTabs() }
                     .semantics { contentDescription = "Tabs" },
                     contentAlignment = Alignment.Center) {
@@ -1470,6 +1765,9 @@ fun BrowserPage(
                     update = { it.setBackgroundColor(if (light) android.graphics.Color.WHITE else android.graphics.Color.BLACK) }
                 )
             }
+            if (tab.address == HOME_PAGE) HomePage(browser)
+            else if (browser.query != null) Column(Modifier.fillMaxSize().background(CouiTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState()).padding(12.dp)) { Suggestions(browser) }
             if (tab.translation != Translation.NONE && !tab.translateHidden) TranslateBar(browser,
                 Modifier.align(Alignment.TopCenter))
             if (tab.error.isNotEmpty()) LoadError(tab.address, tab.error) { tab.web.reload() }
@@ -1532,16 +1830,13 @@ private fun TabGrid(browser: Browser, modifier: Modifier, surface: Color) {
     fun done() { browser.panel = "" }
     var picking by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf(setOf<Page>()) }
-    var wipe by remember { mutableStateOf(false) }
     val context = LocalContext.current
     fun stopPicking() { picking = false; picked = emptySet() }
     BackHandler(picking) { stopPicking() }
 
-    if (wipe) WipeDialog(browser) { wipe = false }
-
     @Composable
     fun Key(text: String, tap: () -> Unit) = HeaderButton(tap) {
-        val name = when (text) { "+" -> "New tab"; "✕" -> "Cancel selection"; else -> "More" }
+        val name = if (text == "+") "New tab" else "Cancel selection"
         Label(text, Modifier.semantics { contentDescription = name }, size = 30)
     }
 
@@ -1563,22 +1858,20 @@ private fun TabGrid(browser: Browser, modifier: Modifier, surface: Color) {
                 Label("${browser.tabs.size} tabs", size = 18)
                 Spacer(Modifier.weight(1f))
                 Box {
-                    Key("⋮") { menu = true }
+                    HeaderButton({ menu = true }) { MenuDots() }
                     Menu(
                         expanded = menu, onDismissRequest = { menu = false },
                         items = listOf(
                             menuItem("new", "New tab", R.drawable.ic_menu_add),
                             menuItem("close", "Close all tabs", R.drawable.ic_menu_trash),
                             menuItem("select", "Select tabs", R.drawable.ic_menu_filter),
-                            menuItem("wipe", "Delete browsing data", R.drawable.ic_menu_trash, divider = true),
-                            menuItem("settings", "Settings", R.drawable.ic_menu_code)),
+                            menuItem("settings", "Settings", R.drawable.ic_menu_code, divider = true)),
                         onItemClick = {
                             menu = false
                             when (it.value) {
                                 "new" -> { browser.newTab(); done() }
                                 "close" -> { browser.closeAll(); done() }
                                 "select" -> picking = true
-                                "wipe" -> wipe = true
                                 else -> browser.panel = "settings"
                             }
                         },
@@ -1624,6 +1917,12 @@ private fun TabGrid(browser: Browser, modifier: Modifier, surface: Color) {
         }
     }
     }
+}
+
+@Composable
+private fun MenuDots() = Column(Modifier.semantics { contentDescription = "More" },
+    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    repeat(3) { Box(Modifier.size(4.dp).clip(CircleShape).background(CouiTheme.contentColor)) }
 }
 
 /** COUI top bar back button; a plain circle below Android 14, where the kit's one is unavailable. */
@@ -1692,7 +1991,7 @@ private fun LinkMenu(browser: Browser) {
         onItemClick = {
             browser.held = ""
             when (it.value) {
-                "new" -> browser.newTab(link)
+                "new" -> browser.openChild(link)
                 "background" -> browser.newBackgroundTab(link)
                 "copy" -> {
                     context.getSystemService(ClipboardManager::class.java)
@@ -1825,7 +2124,7 @@ private fun BrowserMenu(browser: Browser, files: Boolean) {
             if (browser.incognito) null else CouiMenuItem(value = "more", text = "More", icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
                 children = listOf(
                     CouiMenuItem(value = "home", text = "Set as homepage"),
-                    CouiMenuItem(value = "homereset", text = "Search engine as homepage"),
+                    CouiMenuItem(value = "homereset", text = "Default homepage"),
                     CouiMenuItem(value = "export", text = "Export bookmarks and history"),
                     CouiMenuItem(value = "import", text = "Import backup"),
                     CouiMenuItem(value = "sites", text = "Site permissions"),
@@ -1913,11 +2212,7 @@ private fun Panel(browser: Browser, modifier: Modifier) {
             Label(browser.panel.replaceFirstChar { it.uppercase() },
                 Modifier.weight(1f).padding(start = 16.dp), size = 22)
             if (browser.panel == "history") Box {
-                HeaderButton({ menu = true }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        repeat(3) { Box(Modifier.size(5.5.dp).clip(CircleShape).background(CouiTheme.contentColor)) }
-                    }
-                }
+                HeaderButton({ menu = true }) { MenuDots() }
                 Menu(
                     expanded = menu, onDismissRequest = { menu = false },
                     items = listOf(

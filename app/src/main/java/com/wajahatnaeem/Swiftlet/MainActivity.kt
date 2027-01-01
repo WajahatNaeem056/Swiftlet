@@ -484,7 +484,8 @@ open class MainActivity : ComponentActivity() {
         Scaffold(bottomBar = { if (!((proxyPage || telegramPage || downloadPage || legalPage != null) && tab != 2) && !(tab == 2 && (browser?.panel in listOf("tabs", "history", "filters", "bookmarks", "permissions", "console", "settings") || browser?.barHidden == true))) Tabs(tab) { tab = it; error = ""; marked = emptySet() } }) { pad ->
             if (tab == 2) {
                 val light = CouiTheme.contentColor.luminance() < 0.5f
-                fun topColor() = browser?.takeIf { it.panel == "" || it.panel == "menu" }?.page?.color
+                fun topColor() = browser?.takeIf { it.panel == "" || it.panel == "menu" }?.page
+                    ?.let { if (it.address != HOME_PAGE) it.color else if (browser?.query == null) homeTint(light) else null }
                     ?.takeIf { (it.luminance() > 0.5f) == light } ?: Color.Transparent
                 BrowserPage(
                     theBrowser(),
@@ -841,7 +842,11 @@ open class MainActivity : ComponentActivity() {
                 } else {
                     Group(title = "Appearance") {
                         val names = listOf("System", "Light", "Dark")
-                        DropdownRow("Theme", themeMode, listOf(0, 1, 2), "", label = { names[it] }) {
+                        DropdownRow("Theme", themeMode, listOf(0, 1, 2), "", label = { names[it] },
+                            image = ImageVector.vectorResource(        // sun or moon, whichever is showing
+                                if (themeMode == 2 || themeMode == 0 && androidx.compose.foundation.isSystemInDarkTheme())
+                                    R.drawable.ic_moon else R.drawable.ic_sun),
+                            summary = "Light or dark look") {
                             themeMode = it
                             applyNightMode()
                             prefs.edit().putInt("theme", it).apply()
@@ -1226,11 +1231,14 @@ open class MainActivity : ComponentActivity() {
         DropdownRow("Parallel connections", value, listOf(1, 4, 8, 16), "", onPick = onPick)
 
     @Composable
-    private fun DropdownRow(title: String, value: Int, options: List<Int>, unit: String, label: (Int) -> String = { "$it$unit" }, onPick: (Int) -> Unit) {
+    private fun DropdownRow(title: String, value: Int, options: List<Int>, unit: String, label: (Int) -> String = { "$it$unit" },
+                            image: ImageVector? = null, summary: String? = null, onPick: (Int) -> Unit) {
         var open by remember { mutableStateOf(false) }
         val gray = CouiTheme.colorScheme.onSurfaceVariant
         Item(
             onClick = { open = true },
+            icon = image?.let { { Icon(imageVector = it, contentDescription = null) } },
+            summary = summary?.let { { Summary(it) } },
             trailing = {
                 Box {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

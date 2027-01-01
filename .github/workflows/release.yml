@@ -1,0 +1,32 @@
+name: Release APK
+
+# Actions tab > Release APK > Run workflow. Releases the versionName in app/build.gradle.kts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: swiftlet-apk }
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -m1 'versionName' app/build.gradle.kts | cut -d'"' -f2)
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::v$VERSION is already released. Bump versionName and versionCode first."
+            exit 1
+          fi
+          cp app-release.apk "Swiftlet-v$VERSION.apk"
+          gh release create "v$VERSION" "Swiftlet-v$VERSION.apk" --target "$GITHUB_SHA" --title "Swiftlet v$VERSION" --notes ""
