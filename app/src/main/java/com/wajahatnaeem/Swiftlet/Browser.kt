@@ -1410,7 +1410,7 @@ private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
     val card = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp))
         .background(CouiPageDefaults.themeColors().card)
     val here = browser.page.address
-    if (typed.isEmpty() && here.startsWith("http")) {
+    if (typed.isEmpty() && here.startsWith("http") && here != HOME_PAGE) {
         val host = Uri.parse(here).host.orEmpty()
         Row(card.clickable { open(here) }.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
