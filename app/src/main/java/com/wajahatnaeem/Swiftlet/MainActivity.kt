@@ -1181,11 +1181,14 @@ open class MainActivity : ComponentActivity() {
         }
         val sounds = video.optJSONObject("audio")?.optJSONArray("list")
         val rates = (0 until (sounds?.length() ?: 0)).map { sounds!!.getJSONObject(it) }
-        var rate by remember(video) { mutableStateOf(0) }
+        // the best M4A stays the default; Opus is there for whoever picks it
+        val usual = rates.indexOfFirst { it.optString("ext") == "m4a" }.coerceAtLeast(0)
+        var rate by remember(video) { mutableStateOf(usual) }
         var audioOpen by remember { mutableStateOf(false) }
         fun audioLabel(i: Int): String {
             val size = rates[i].optLong("size")
-            return "${rates[i].getInt("kbps")} kbps" + if (size > 0) " · ${mb(size)}" else ""
+            val kind = if (rates[i].optString("ext") == "webm") "Opus" else "M4A"
+            return "${rates[i].getInt("kbps")} kbps $kind" + if (size > 0) " · ${mb(size)}" else ""
         }
         Group {
             thumb?.let {
@@ -1233,10 +1236,10 @@ open class MainActivity : ComponentActivity() {
         Action(if (picked > 0) "Download ${label(picked)}" else "Download", enabled = enabled) { onDownload(picked) }
         video.optJSONObject("audio")?.let {
             val size = it.optLong("size")
-            // -2 is the best sound; a lower quality is asked for as minus its kbps
+            // -2 is the best M4A sound; another quality is asked for as minus its kbps
             val text = if (rates.isNotEmpty()) "Audio only · ${audioLabel(rate)}"
                 else if (size > 0) "Audio only · ${mb(size)}" else "Audio only"
-            Action(text, enabled = enabled, primary = false) { onDownload(if (rate == 0) -2 else -rates[rate].getInt("kbps")) }
+            Action(text, enabled = enabled, primary = false) { onDownload(if (rate == usual) -2 else -rates[rate].getInt("kbps")) }
         }
         video.optString("why").let { if (it.isNotEmpty()) Note(it) }
     }

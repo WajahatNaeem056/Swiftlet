@@ -228,9 +228,10 @@ def is_audio(quality):
 
 
 def sounds(formats):
-    """{kbps: the M4A sound file to fetch} for every audio quality on offer."""
-    found = [f for f in formats if determine_protocol(f) in ("http", "https", "http_dash_segments")
-             and f.get("vcodec") == "none" and f.get("ext") == "m4a" and str(f.get("acodec")).startswith("mp4a")]
+    """{kbps: the sound file to fetch}: every M4A quality, and the best Opus one."""
+    direct = [f for f in formats if determine_protocol(f) in ("http", "https", "http_dash_segments")
+              and f.get("vcodec") == "none"]
+    found = [f for f in direct if f.get("ext") == "m4a" and str(f.get("acodec")).startswith("mp4a")]
     result = {}
     # later ones win: the original language, without volume levelling, then the higher bitrate
     for f in sorted(found, key=lambda f: (f.get("language_preference") or 0,
@@ -239,14 +240,26 @@ def sounds(formats):
         # sites report 129.5 for what is a 128 kbps file
         kbps = next((k for k in (48, 64, 96, 128, 160, 192, 256, 320) if abs(rate - k) <= k * 0.05), round(rate))
         result[kbps] = f
+    opus = [f for f in direct if f.get("ext") == "webm" and f.get("acodec") == "opus"]
+    # only beside M4A files: "Audio only" on its own still means M4A
+    if result and opus:
+        best = max(opus, key=lambda f: (f.get("language_preference") or 0,
+                                        "drc" not in str(f.get("format_id")), f.get("abr") or f.get("tbr") or 0))
+        kbps = round(best.get("abr") or best.get("tbr") or 0)
+        kbps = next((k for k in (160,) if abs(kbps - k) <= k * 0.07), kbps)
+        while kbps in result:           # never take the place of an M4A file
+            kbps += 1
+        if kbps >= 16:
+            result[kbps] = best
     return result
 
 
 def audio_only(formats, quality=AUDIO):
-    """The M4A sound file of this quality (AUDIO: the best one), or None."""
+    """The sound file of this quality (AUDIO: the best M4A one), or None."""
     found = sounds(formats)
     if quality == AUDIO:
-        return found[max(found)] if found else None
+        m4a = [k for k in found if found[k].get("ext") == "m4a"]
+        return found[max(m4a)] if m4a else None
     return found.get(-quality)
 
 
@@ -394,7 +407,7 @@ def qualities(url):
     sound = audio_only(info.get("formats") or [])
     # without a separate sound file the video is fetched first, so its size says nothing
     rates = sounds(info.get("formats") or [])
-    audio = {"size": _size(sound), "list": [{"kbps": k, "size": _size(rates[k])}
+    audio = {"size": _size(sound), "list": [{"kbps": k, "ext": rates[k].get("ext"), "size": _size(rates[k])}
                                             for k in sorted(rates, reverse=True) if k]} if sound else {"size": 0} if with_sound(info.get("formats") or []) else None
     return {"title": info.get("title") or url, "thumbs": thumbs[:8], "why": why,
             "audio": audio,
@@ -538,7 +551,8 @@ class Download:
             picked = instagram_hd(info.get("formats") or [], prefer_ready=not reddit)    # Reddit: always join
         if picked and _youtube(self.url):
             try:
-                return self._run_ranges(info, picked, stem)
+                path = self._run_ranges(info, picked, stem)
+                return self._to_opus() if is_audio(self.quality) and path.endswith(".webm") else path
             except ranges.Refused:
                 # the quick answer's addresses were refused: ask the usual way and let yt-dlp download
                 self._drop_parts()
@@ -557,6 +571,8 @@ class Download:
                 y.process_ie_result(info, download=True)
         if not self.path:
             raise ValueError("No downloadable video was found at this link.")
+        if is_audio(self.quality) and self.path.endswith(".webm"):
+            return self._to_opus()
         return self.path
 
     def _run_extract(self, info, picked, stem):
@@ -572,6 +588,17 @@ class Download:
         finally:
             if os.path.isfile(video):
                 os.remove(video)
+        self.path = final
+        self.size = self.received = os.path.getsize(final)
+        return final
+
+    def _to_opus(self):
+        """Opus arrives in a WebM file, which players take for a video, so it moves into an Ogg one."""
+        from com.wajahatnaeem.Swiftlet import Muxer
+        webm = self.path
+        final = webm[:-len(".webm")] + ".opus"
+        Muxer.extract(webm, final)
+        os.remove(webm)
         self.path = final
         self.size = self.received = os.path.getsize(final)
         return final
