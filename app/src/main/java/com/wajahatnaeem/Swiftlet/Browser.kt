@@ -328,11 +328,12 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             if (!info.isInPictureInPictureMode && floating) {
                 floating = false
                 page.web.evaluateJavascript(FLOAT_OFF, null)
-                // still stopped means the window was closed, not opened back up: the video stops
-                val closed = activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED
-                if (closed) page.web.evaluateJavascript("window.__swKeep = false; document.querySelectorAll('video').forEach(v => v.pause())", null)
-                stopBehind()
-                if (closed) pause()
+                // still stopped means the window was closed, not opened back up: the video
+                // pauses, and the media card stays so it can be played again from there
+                if (activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) {
+                    page.web.evaluateJavascript("window.__swKeep = false; document.querySelectorAll('video').forEach(v => v.pause())", null)
+                    if (behind == null) pause()     // a private tab leaves nothing running
+                } else stopBehind()
             }
         }
     }
