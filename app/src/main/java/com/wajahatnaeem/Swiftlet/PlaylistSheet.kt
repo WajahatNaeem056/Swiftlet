@@ -63,13 +63,13 @@ internal fun PlaylistSheet(videos: List<JSONObject>, close: () -> Unit, download
                         fun flip() { picked = if (at in picked) picked - at else picked + at }
                         Row(Modifier.fillMaxWidth().clickable { flip() }.padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Thumb(video.optString("id"), video.optInt("seconds"))
+                            Words(video.optString("title").ifEmpty { "Video ${at + 1}" }, modifier = Modifier.weight(1f))
                             // the row takes the tap, so the box only shows the state
                             Box {
                                 Checkbox(checked = at in picked)
                                 Box(Modifier.matchParentSize().clickable { flip() })
                             }
-                            Thumb(video.optString("id"), video.optInt("seconds"))
-                            Words(video.optString("title").ifEmpty { "Video ${at + 1}" }, modifier = Modifier.weight(1f))
                         }
                     }
                 }
