@@ -102,6 +102,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -1842,7 +1843,7 @@ fun BrowserPage(
                         // without this WebView counts as wrap-content and sizes page heights (vh) wrongly
                         tab.web.apply { layoutParams = ViewGroup.LayoutParams(-1, -1) }
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().clipToBounds(),
                     // no white flash between pages in the dark theme
                     update = { it.setBackgroundColor(if (light) android.graphics.Color.WHITE else android.graphics.Color.BLACK) }
                 )
