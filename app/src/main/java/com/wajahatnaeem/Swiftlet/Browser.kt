@@ -2533,9 +2533,7 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
                         Label("Block ads on this site")
                     }
                 }
-                Rows("More", listOfNotNull<Pair<String, () -> Unit>>(
-                    if (browser.incognito) null else "Filters" to { browser.panel = "filters" },
-                    "Delete browsing data" to { wipe = true }))
+                if (!browser.incognito) Rows("More", listOf("Filters" to { browser.panel = "filters" }))
             } else if (browser.panel == "filters") {
                 Group {
                     Item(onClick = {
