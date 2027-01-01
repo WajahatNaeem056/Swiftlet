@@ -310,7 +310,6 @@ open class MainActivity : ComponentActivity() {
         var connections by remember { mutableIntStateOf(listOf(16, 8, 4, 1).first { it <= prefs.getInt("connections", 4).coerceAtLeast(1) }) }
         var split by remember { mutableIntStateOf(prefs.getInt("split", 4)) }
         var verify by remember { mutableStateOf(prefs.getBoolean("verify", true)) }
-        var noRecent by remember { mutableStateOf(prefs.getBoolean("no_recent", false)) }
         var bottomAddress by remember { mutableStateOf(prefs.getBoolean("bottom_bar", false)) }
         var signedIn by remember { mutableStateOf<Boolean?>(null) }
         var status by remember { mutableStateOf(JSONObject()) }
@@ -521,6 +520,7 @@ open class MainActivity : ComponentActivity() {
                     },
                     exit = { tab = 0 },
                     atBottom = bottomAddress,
+                    moveBar = { bottomAddress = it; prefs.edit().putBoolean("bottom_bar", it).apply() },
                     app = { tab = it; error = ""; marked = emptySet() }
                 )
                 return@Scaffold
@@ -890,28 +890,6 @@ open class MainActivity : ComponentActivity() {
                                 })
                             }
                         ) { Title("Grab all") }
-                        Divider()
-                        Item(
-                            icon = { Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_search), contentDescription = null) },
-                            summary = { Summary("Address bar under the web page") },
-                            trailing = {
-                                Switch(checked = bottomAddress, onCheckedChange = {
-                                    bottomAddress = it
-                                    prefs.edit().putBoolean("bottom_bar", it).apply()
-                                })
-                            }
-                        ) { Title("Bottom search bar") }
-                        Divider()
-                        Item(
-                            icon = { Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_history), contentDescription = null) },
-                            summary = { Summary("New searches are not saved or shown") },
-                            trailing = {
-                                Switch(checked = noRecent, onCheckedChange = {
-                                    noRecent = it
-                                    prefs.edit().putBoolean("no_recent", it).apply()
-                                })
-                            }
-                        ) { Title("Pause recent searches") }
                     }
                     Group(title = "Support & About") {
                         LinkRow("Report a problem", "Tell us what isn’t working", CouiIcons.Filled.Info, "$REPO/issues/new")

@@ -1425,7 +1425,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         for (i in 0 until saved.length()) add(saved.getString(i))
     }
 
-    /** Set in the app's settings: recent searches are neither saved nor shown. */
+    /** Set in the browser's settings: recent searches are neither saved nor shown. */
     fun recentOff() = context.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("no_recent", false)
 
     private fun noteSearch(text: String) {
@@ -1707,6 +1707,7 @@ fun BrowserPage(
     download: (String) -> Unit, youtube: (String) -> Unit, exit: () -> Unit,
     playlist: ((String) -> Unit)? = null,     // not in the private window, which has no Python
     atBottom: Boolean = false,                // address bar under the page
+    moveBar: (Boolean) -> Unit = {},          // its switch in the browser's settings
     app: ((Int) -> Unit)? = null              // opens another page of the app
 ) {
     val context = LocalContext.current
@@ -1946,7 +1947,7 @@ fun BrowserPage(
         }
     }
     if (browser.panel in listOf("history", "filters", "bookmarks", "permissions", "console", "settings")) {
-        Panel(browser, modifier.padding(bottom = 8.dp))
+        Panel(browser, modifier.padding(bottom = 8.dp), atBottom, moveBar)
         return
     }
     if (browser.panel == "tabs") {
@@ -2482,7 +2483,7 @@ private fun PanelSearch(query: String, onChange: (String) -> Unit, placeholder: 
 
 /** History and filters, each a page of its own. */
 @Composable
-private fun Panel(browser: Browser, modifier: Modifier) {
+private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveBar: (Boolean) -> Unit) {
     val context = LocalContext.current
     val accent = CouiTheme.colorScheme.accent
     val faint = CouiTheme.colorScheme.onSurfaceVariant
@@ -2528,6 +2529,23 @@ private fun Panel(browser: Browser, modifier: Modifier) {
                     }
                 }
 
+                // a private window keeps no searches and has no bottom bar
+                if (!browser.incognito) Group(title = "Search") {
+                    val ui = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
+                    var noRecent by remember { mutableStateOf(browser.recentOff()) }
+                    Item(summary = { Label("Address bar under the web page", size = 13, color = faint) },
+                        trailing = { Switch(checked = atBottom, onCheckedChange = moveBar) }
+                    ) { Label("Bottom search bar") }
+                    Divider()
+                    Item(summary = { Label("New searches are not saved or shown", size = 13, color = faint) },
+                        trailing = {
+                            Switch(checked = noRecent, onCheckedChange = {
+                                noRecent = it
+                                ui.edit().putBoolean("no_recent", it).apply()
+                            })
+                        }
+                    ) { Label("Pause recent searches") }
+                }
                 Rows("This page", listOfNotNull<Pair<String, () -> Unit>>(
                     if (browser.page.web.canGoForward()) "Forward" to { onPage { browser.forward() } } else null,
                     "Find in page" to { onPage { browser.openFind() } },
