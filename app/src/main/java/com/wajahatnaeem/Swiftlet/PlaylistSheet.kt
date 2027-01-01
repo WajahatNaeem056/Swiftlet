@@ -78,10 +78,10 @@ internal fun PlaylistSheet(videos: List<JSONObject>, close: () -> Unit, download
                     Row(Modifier.weight(1f).clickable { picked = if (all) emptySet() else videos.indices.toSet() },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Checkbox(checked = all)
-                        Words("Select all")
+                        Words(tr("Select all"))
                     }
                     Words("${picked.size}/${videos.size}", faded = true, modifier = Modifier.padding(end = 14.dp))
-                    Button(text = "Done", onClick = { choosing = true }, enabled = picked.isNotEmpty(),
+                    Button(text = tr("Done"), onClick = { choosing = true }, enabled = picked.isNotEmpty(),
                         style = CouiButtonStyle.Primary)
                 }
             } else {
@@ -99,15 +99,15 @@ internal fun PlaylistSheet(videos: List<JSONObject>, close: () -> Unit, download
                     Words(name, 16)
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    Words("Saved to Download/Swiftlet", 13, true, Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+                    Words(tr("Saved to Download/Swiftlet"), 13, true, Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
                     if (marked) {
-                        Words("Music", 18, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
-                        Choice(AUDIO, "Audio only (M4A)")
-                        Words("Video", 18, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+                        Words(tr("Music"), 18, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+                        Choice(AUDIO, tr("Audio only (M4A)"))
+                        Words(tr("Video"), 18, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
                         for (p in listOf(144, 240, 360, 480, 720, 1080)) Choice(p, "${p}p" + if (p >= 720) " HD" else "")
-                    } else Choice(0, "Best quality")
+                    } else Choice(0, tr("Best quality"))
                 }
-                Button(text = "Download", style = CouiButtonStyle.Primary,
+                Button(text = tr("Download"), style = CouiButtonStyle.Primary,
                     modifier = Modifier.fillMaxWidth().padding(16.dp), onClick = {
                         val links = videos.filterIndexed { at, _ -> at in picked }.map { it.getString("url") }
                         download(if (quality > 0) links.map { it.substringBefore("#max=") + "#max=$quality" } else links,

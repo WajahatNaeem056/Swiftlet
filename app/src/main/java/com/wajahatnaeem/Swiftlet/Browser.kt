@@ -384,7 +384,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             if (!shown) {
                 floating = false
                 web.evaluateJavascript(FLOAT_OFF, null)
-                android.widget.Toast.makeText(context, "Floating video is not available", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, tr("Floating video is not available"), android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -428,7 +428,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         runCatching {
             pick(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(
                 android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-        }.onFailure { Toast.makeText(context, "Voice search is not available", Toast.LENGTH_SHORT).show() }
+        }.onFailure { Toast.makeText(context, tr("Voice search is not available"), Toast.LENGTH_SHORT).show() }
     }
     var wants by mutableStateOf<Wanted?>(null)  // a site asking for camera, microphone or location
     private var onPicked: ((Intent?) -> Unit)? = null
@@ -769,7 +769,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
         runCatching { pick(intent) }.onFailure {
             answerFiles(null)
-            Toast.makeText(context, "No app can pick files", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, tr("No app can pick files"), Toast.LENGTH_SHORT).show()
         }
         return true
     }
@@ -941,7 +941,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         prefs.all.keys.filter { it.startsWith("perm:") }.forEach { edit.remove(it) }
         edit.apply()
         GeolocationPermissions.getInstance().clearAll()
-        Toast.makeText(context, "Site permissions reset", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, tr("Site permissions reset"), Toast.LENGTH_SHORT).show()
     }
 
     private fun saveMarks() {
@@ -975,7 +975,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         if (url.isNotEmpty() && !url.startsWith("http")) return
         ownHome = url
         prefs.edit().putString("home", url).apply()
-        Toast.makeText(context, "Homepage saved", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, tr("Homepage saved"), Toast.LENGTH_SHORT).show()
     }
 
     fun exportData() {
@@ -985,8 +985,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 val all = JSONObject().put("bookmarks", marksToJson(marks))
                     .put("history", JSONArray(prefs.getString("history", "[]")))
                 context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(all.toString().toByteArray()) }
-            }.onSuccess { Toast.makeText(context, "Exported", Toast.LENGTH_SHORT).show() }
-                .onFailure { Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show() }
+            }.onSuccess { Toast.makeText(context, tr("Exported"), Toast.LENGTH_SHORT).show() }
+                .onFailure { Toast.makeText(context, tr("Export failed"), Toast.LENGTH_SHORT).show() }
         }
         pick(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
             .putExtra(Intent.EXTRA_TITLE, "swiftlet-backup.json"))
@@ -1009,8 +1009,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 while (history.size > 200) history.removeAt(history.lastIndex)
                 saveMarks()
                 saveHistory()
-            }.onSuccess { Toast.makeText(context, "Imported", Toast.LENGTH_SHORT).show() }
-                .onFailure { Toast.makeText(context, "Not a Swiftlet backup file", Toast.LENGTH_SHORT).show() }
+            }.onSuccess { Toast.makeText(context, tr("Imported"), Toast.LENGTH_SHORT).show() }
+                .onFailure { Toast.makeText(context, tr("Not a Swiftlet backup file"), Toast.LENGTH_SHORT).show() }
         }
         pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"))
     }
@@ -1357,7 +1357,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     /** Page text leaves the phone when translated, so the first time the person is asked. */
     fun startTranslation(to: String) {
-        if (!scripts) Toast.makeText(context, "Turn on JavaScript to translate", Toast.LENGTH_SHORT).show()
+        if (!scripts) Toast.makeText(context, tr("Turn on JavaScript to translate"), Toast.LENGTH_SHORT).show()
         else if (translateAllowed) page.translator.start(to) else asksTranslate = to
     }
 
@@ -1443,7 +1443,7 @@ private fun HomePage(browser: Browser) {
             0f to if (browser.query == null) top else CouiTheme.colorScheme.background, (if (light) 0.3f else 0.45f) to CouiTheme.colorScheme.background))
         .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = if (browser.query == null) 150.dp else 12.dp, bottom = 120.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        if (browser.query == null) Label("Swiftlet", size = 48)
+        if (browser.query == null) Label(tr("Swiftlet"), size = 48)
         Row(Modifier.fillMaxWidth().height(48.dp).then(if (light) Modifier.shadow(6.dp, CouiCapsuleShape).background(Color.White, CouiCapsuleShape)
             else Modifier.background(CouiPageDefaults.themeColors().card, CouiCapsuleShape))
             .padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1460,7 +1460,7 @@ private fun HomePage(browser: Browser) {
                     if (it.isFocused) browser.query = text
                     else if (browser.query != null) browser.query = null
                 },
-                placeholder = "Search or enter a URL",
+                placeholder = tr("Search or enter a URL"),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 textStyle = TextStyle(fontSize = 15.sp),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search),
@@ -1468,7 +1468,7 @@ private fun HomePage(browser: Browser) {
             Box(Modifier.size(40.dp).clip(CircleShape).clickable { browser.voice() }, contentAlignment = Alignment.Center) {
                 Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_mic), contentDescription = "Voice search", tint = faint)
             }
-            if (browser.query != null) Label("Search", Modifier.clickable { focus.clearFocus(); browser.go(text) }
+            if (browser.query != null) Label(tr("Search"), Modifier.clickable { focus.clearFocus(); browser.go(text) }
                 .padding(horizontal = 10.dp, vertical = 8.dp), color = faint)
         }
         if (browser.query != null) Column { Suggestions(browser) }
@@ -1495,7 +1495,7 @@ private fun HomePage(browser: Browser) {
                                 .then(if (disc) Modifier.background(Color.White).padding(6.dp) else Modifier))
                             else Label(item?.title?.take(1) ?: "+", size = 24)
                         }
-                        Label(item?.title ?: "Add", size = 12, color = CouiTheme.contentColor.copy(alpha = 0.65f))
+                        Label(item?.title ?: tr("Add"), size = 12, color = CouiTheme.contentColor.copy(alpha = 0.65f))
                     }
                 }
                 repeat(5 - row.size) { Box(Modifier.weight(1f)) }
@@ -1506,24 +1506,24 @@ private fun HomePage(browser: Browser) {
         var name by remember { mutableStateOf("") }
         var url by remember { mutableStateOf("") }
         Dialog(onDismissRequest = { adding = false },
-            confirmAction = CouiDialogAction("Add", { browser.addShortcut(name, url); adding = false },
+            confirmAction = CouiDialogAction(tr("Add"), { browser.addShortcut(name, url); adding = false },
                 style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { adding = false })) {
+            dismissAction = CouiDialogAction(tr("Cancel"), { adding = false })) {
             Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Label("Add shortcut", size = 20)
-                TextField(value = name, onValueChange = { name = it }, placeholder = "Name", modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                Label(tr("Add shortcut"), size = 20)
+                TextField(value = name, onValueChange = { name = it }, placeholder = tr("Name"), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(CouiTheme.contentColor.copy(alpha = 0.08f)))
-                TextField(value = url, onValueChange = { url = it }, placeholder = "Address", modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                TextField(value = url, onValueChange = { url = it }, placeholder = tr("Address"), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(CouiTheme.contentColor.copy(alpha = 0.08f)))
             }
         }
     }
     removing?.let { item ->
-        Dialog(onDismissRequest = { removing = null }, title = "Remove shortcut?",
+        Dialog(onDismissRequest = { removing = null }, title = tr("Remove shortcut?"),
             message = if (item.title == "Google" && item.url == "https://www.google.com/") browser.engine else item.title,
-            confirmAction = CouiDialogAction("Remove", { browser.removeShortcut(item); removing = null },
+            confirmAction = CouiDialogAction(tr("Remove"), { browser.removeShortcut(item); removing = null },
                 style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { removing = null }))
+            dismissAction = CouiDialogAction(tr("Cancel"), { removing = null }))
     }
 }
 
@@ -1579,15 +1579,15 @@ private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
                     style = TextStyle(color = CouiTheme.contentColor, fontSize = 15.sp))
                 BasicText(here, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = faint, fontSize = 12.sp))
             }
-            Act(R.drawable.ic_menu_share, "Share") {
+            Act(R.drawable.ic_menu_share, tr("Share")) {
                 context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
                     .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, here), "Share link"))
             }
-            Act(R.drawable.ic_copy, "Copy") {
+            Act(R.drawable.ic_copy, tr("Copy")) {
                 clipboard.setPrimaryClip(ClipData.newPlainText("link", here))
-                Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, tr("Link copied"), Toast.LENGTH_SHORT).show()
             }
-            Act(R.drawable.ic_edit, "Edit") { edit(here) }
+            Act(R.drawable.ic_edit, tr("Edit")) { edit(here) }
         }
     }
     // the clipboard is read only when asked for, so that Android does not report a paste on every focus
@@ -1595,13 +1595,13 @@ private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
     fun copied() = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
     if (typed.isEmpty() && clipboard.hasPrimaryClip()) Row(card.clickable { copied()?.let { open(it) } }
         .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BasicText(revealed ?: "Link that you copied", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        BasicText(revealed ?: tr("Link that you copied"), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = CouiTheme.contentColor, fontSize = 15.sp))
-        Act(R.drawable.ic_eye, "Show") { revealed = if (revealed == null) copied() else null }
+        Act(R.drawable.ic_eye, tr("Show")) { revealed = if (revealed == null) copied() else null }
     }
     if (!browser.recentOff()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label("Recent searches", Modifier.weight(1f), size = 18)
+            Label(tr("Recent searches"), Modifier.weight(1f), size = 18)
             if (browser.searches.isNotEmpty()) Box(Modifier.size(44.dp).clip(CircleShape).clickable { wiping = true },
                 contentAlignment = Alignment.Center) {
                 Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_trash), contentDescription = "Clear searches", tint = faint)
@@ -1619,10 +1619,10 @@ private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
     }
     if (typed.isNotEmpty()) Line("Search \u201C$typed\u201D", "") { open(typed) }
     found.forEach { (title, url) -> Line(title.ifEmpty { url }, Uri.parse(url).host ?: url) { open(url) } }
-    if (wiping) Dialog(onDismissRequest = { wiping = false }, title = "Clear searches?",
-        message = "Your recent searches will be removed.",
-        confirmAction = CouiDialogAction("Clear", { browser.clearSearches(); wiping = false }, style = CouiButtonStyle.Primary),
-        dismissAction = CouiDialogAction("Cancel", { wiping = false }))
+    if (wiping) Dialog(onDismissRequest = { wiping = false }, title = tr("Clear searches?"),
+        message = tr("Your recent searches will be removed."),
+        confirmAction = CouiDialogAction(tr("Clear"), { browser.clearSearches(); wiping = false }, style = CouiButtonStyle.Primary),
+        dismissAction = CouiDialogAction(tr("Cancel"), { wiping = false }))
 }
 
 /** Google's icon comes on a white disc; only its colours are wanted in the search bar. */
@@ -1703,13 +1703,13 @@ fun BrowserPage(
     either?.let { url ->
         Dialog(
             onDismissRequest = { either = null },
-            title = "Download",
-            message = "This video is part of a playlist.",
-            neutralAction = CouiDialogAction("This video", { either = null; browser.share(url); youtube(url) },
+            title = tr("Download"),
+            message = tr("This video is part of a playlist."),
+            neutralAction = CouiDialogAction(tr("This video"), { either = null; browser.share(url); youtube(url) },
                 colors = CouiButtonDefaults.secondaryColors().copy(content = CouiTheme.contentColor)),
-            confirmAction = CouiDialogAction("Whole playlist", { either = null; playlist?.invoke(url) },
+            confirmAction = CouiDialogAction(tr("Whole playlist"), { either = null; playlist?.invoke(url) },
                 colors = CouiButtonDefaults.secondaryColors().copy(content = CouiTheme.contentColor)),
-            dismissAction = CouiDialogAction("Cancel", { either = null },
+            dismissAction = CouiDialogAction(tr("Cancel"), { either = null },
                 colors = CouiButtonDefaults.secondaryColors().copy(content = CouiDialogDefaults.colors(CouiTheme.isDark).destructive))
         )
     }
@@ -1724,11 +1724,11 @@ fun BrowserPage(
     // several files: choose one in the same card, then the download card takes over
     if (browser.open && !(items.size == 1 && tab.found.size == 1)) Dialog(
         onDismissRequest = { browser.open = false },
-        confirmAction = CouiDialogAction("Cancel", { browser.open = false })
+        confirmAction = CouiDialogAction(tr("Cancel"), { browser.open = false })
     ) {
         val faint = CouiTheme.colorScheme.onSurfaceVariant
         Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
-            Label("Download file", Modifier.padding(top = 16.dp, bottom = 12.dp), size = 20)
+            Label(tr("Download file"), Modifier.padding(top = 16.dp, bottom = 12.dp), size = 20)
             items.forEach { url ->
                 val uri = Uri.parse(url)
                 Column(Modifier.fillMaxWidth().clickable {
@@ -1737,7 +1737,7 @@ fun BrowserPage(
                         browser.open = false
                         browser.share(url)
                         download(url)
-                        Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, tr("Download started"), Toast.LENGTH_SHORT).show()
                     }
                 }.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     BasicText(uri.lastPathSegment ?: url, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -1777,21 +1777,21 @@ fun BrowserPage(
         val faint = CouiTheme.colorScheme.onSurfaceVariant
         Dialog(
             onDismissRequest = { browser.asked = null },
-            confirmAction = CouiDialogAction("Start", {
+            confirmAction = CouiDialogAction(tr("Start"), {
                 browser.asked = null
                 browser.share(file.url)
                 val typed = name.trim().ifEmpty { "file" }
                 browser.rename(file.url, if (type.isEmpty()) typed else "$typed.$type")
                 download(file.url)
-                Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, tr("Download started"), Toast.LENGTH_SHORT).show()
             }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { browser.asked = null })
+            dismissAction = CouiDialogAction(tr("Cancel"), { browser.asked = null })
         ) {
             val accent = CouiTheme.colorScheme.accent
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Label("Download file", Modifier.padding(top = 16.dp, bottom = 6.dp), size = 20)
+                Label(tr("Download file"), Modifier.padding(top = 16.dp, bottom = 6.dp), size = 20)
                 Column {
-                    Label("Save as:", size = 14, color = faint)
+                    Label(tr("Save as:"), size = 14, color = faint)
                     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Bottom) {
                         Column(Modifier.weight(1f)) {
                             BasicTextField(value = name, onValueChange = { name = it.replace("\n", "") },
@@ -1809,14 +1809,14 @@ fun BrowserPage(
                 Label(if (size <= 0) "Size unknown" else (if (size < 1L shl 30)
                     "%.2fMB".format(size / 1048576.0) else "%.2fGB".format(size / 1073741824.0)) +
                     " (${size} bytes)", size = 14, color = faint)
-                Label("Save to Download/Swiftlet · " + Formatter.formatFileSize(context, free) + " free",
+                Label(tr("Save to Download/Swiftlet · ") + Formatter.formatFileSize(context, free) + " free",
                     size = 13, color = faint)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label(Uri.parse(file.url).host.orEmpty(), Modifier.weight(1f), size = 13, color = faint)
-                    Label("Copy link", Modifier.clickable {
+                    Label(tr("Copy link"), Modifier.clickable {
                         context.getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("link", file.url))
-                        Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, tr("Link copied"), Toast.LENGTH_SHORT).show()
                     }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp), size = 14, color = accent)
                 }
             }
@@ -1826,46 +1826,46 @@ fun BrowserPage(
     browser.askedPage?.let { file ->
         Dialog(
             onDismissRequest = { browser.askedPage = null },
-            title = "Save file?",
+            title = tr("Save file?"),
             message = "${Uri.parse(file.web.url.orEmpty()).host ?: "This page"} wants to save a " +
                 "${file.mime?.ifEmpty { null } ?: "unknown type"} file to Download/Swiftlet.",
-            confirmAction = CouiDialogAction("Save", {
+            confirmAction = CouiDialogAction(tr("Save"), {
                 browser.askedPage = null
                 savePageFile(file.web, file.url, file.disposition, file.mime)
             }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { browser.askedPage = null })
+            dismissAction = CouiDialogAction(tr("Cancel"), { browser.askedPage = null })
         )
     }
     if (browser.asksTranslate != null) Dialog(
         onDismissRequest = { browser.asksTranslate = null },
-        title = "Translate with Google?",
-        message = "The text of the page, including anything private on it, is sent to Google.",
-        confirmAction = CouiDialogAction("Translate", { browser.allowTranslation() }, style = CouiButtonStyle.Primary),
-        dismissAction = CouiDialogAction("Cancel", { browser.asksTranslate = null })
+        title = tr("Translate with Google?"),
+        message = tr("The text of the page, including anything private on it, is sent to Google."),
+        confirmAction = CouiDialogAction(tr("Translate"), { browser.allowTranslation() }, style = CouiButtonStyle.Primary),
+        dismissAction = CouiDialogAction(tr("Cancel"), { browser.asksTranslate = null })
     )
     browser.newWindow?.let { w ->
         Dialog(
             onDismissRequest = { w.answer(false) },
-            title = "Open new window?",
+            title = tr("Open new window?"),
             message = "${w.from} wants to open a new window.",
-            confirmAction = CouiDialogAction("Open", { w.answer(true) }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Block", { w.answer(false) })
+            confirmAction = CouiDialogAction(tr("Open"), { w.answer(true) }, style = CouiButtonStyle.Primary),
+            dismissAction = CouiDialogAction(tr("Block"), { w.answer(false) })
         )
     }
     browser.jump?.let { j ->
         Dialog(
             onDismissRequest = { browser.jump = null },
-            title = "Redirect blocked",
+            title = tr("Redirect blocked"),
             message = "The page tried to move to ${Uri.parse(j.url).host}.",
-            confirmAction = CouiDialogAction("Open", { browser.jump = null; j.web.loadUrl(j.url) }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Stay", { browser.jump = null })
+            confirmAction = CouiDialogAction(tr("Open"), { browser.jump = null; j.web.loadUrl(j.url) }, style = CouiButtonStyle.Primary),
+            dismissAction = CouiDialogAction(tr("Stay"), { browser.jump = null })
         )
     }
     if (browser.unsafe.isNotEmpty()) Dialog(
         onDismissRequest = { browser.unsafe = "" },
-        title = "Dangerous site blocked",
+        title = tr("Dangerous site blocked"),
         message = "Google Safe Browsing reports that ${browser.unsafe} may harm your phone or steal your data.",
-        confirmAction = CouiDialogAction("OK", { browser.unsafe = "" }, style = CouiButtonStyle.Primary)
+        confirmAction = CouiDialogAction(tr("OK"), { browser.unsafe = "" }, style = CouiButtonStyle.Primary)
     )
     browser.login?.let { login -> LoginDialog(login) { browser.login = null } }
 
@@ -1874,8 +1874,8 @@ fun BrowserPage(
             onDismissRequest = { w.answer(null) },
             title = "Allow ${w.what}?",
             message = "${w.origin} wants to use your ${w.what}.",
-            confirmAction = CouiDialogAction("Allow", { w.answer(true) }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Block", { w.answer(false) })
+            confirmAction = CouiDialogAction(tr("Allow"), { w.answer(true) }, style = CouiButtonStyle.Primary),
+            dismissAction = CouiDialogAction(tr("Block"), { w.answer(false) })
         )
     }
     browser.editing?.let { mark ->
@@ -1883,14 +1883,14 @@ fun BrowserPage(
         var url by remember(mark) { mutableStateOf(mark.url) }
         Dialog(
             onDismissRequest = { browser.editing = null },
-            confirmAction = CouiDialogAction("Save", { browser.changeMark(mark, title, url.trim()); browser.editing = null },
+            confirmAction = CouiDialogAction(tr("Save"), { browser.changeMark(mark, title, url.trim()); browser.editing = null },
                 style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { browser.editing = null })
+            dismissAction = CouiDialogAction(tr("Cancel"), { browser.editing = null })
         ) {
             Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Label("Edit bookmark", size = 20)
-                TextField(value = title, onValueChange = { title = it }, placeholder = "Name", modifier = Modifier.fillMaxWidth())
-                TextField(value = url, onValueChange = { url = it }, placeholder = "Address", modifier = Modifier.fillMaxWidth())
+                Label(tr("Edit bookmark"), size = 20)
+                TextField(value = title, onValueChange = { title = it }, placeholder = tr("Name"), modifier = Modifier.fillMaxWidth())
+                TextField(value = url, onValueChange = { url = it }, placeholder = tr("Address"), modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -1898,11 +1898,11 @@ fun BrowserPage(
     var quitting by remember { mutableStateOf(false) }
     if (quitting) Dialog(
         onDismissRequest = { quitting = false },
-        title = "Close private window?",
-        message = "All private tabs will be closed.",
-        confirmAction = CouiDialogAction("Yes", { quitting = false; browser.closeAll(); exit() },
+        title = tr("Close private window?"),
+        message = tr("All private tabs will be closed."),
+        confirmAction = CouiDialogAction(tr("Yes"), { quitting = false; browser.closeAll(); exit() },
             style = CouiButtonStyle.Primary),
-        dismissAction = CouiDialogAction("No", { quitting = false })
+        dismissAction = CouiDialogAction(tr("No"), { quitting = false })
     )
     BackHandler {
         when {
@@ -1972,8 +1972,8 @@ fun BrowserPage(
                         .background(if (tab.color == null) surface else CouiTheme.contentColor.copy(alpha = 0.1f)),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     textStyle = TextStyle(fontSize = 15.sp),
-                    placeholder = if (browser.incognito) "Private: search or type address"
-                        else "Search ${browser.engine} or type URL",
+                    placeholder = if (browser.incognito) tr("Private: search or type address")
+                        else tr("Search %s or type URL").format(browser.engine),
                     // the search engine while typing, the site's permissions while reading
                     leading = {
                         if (editing) {
@@ -2104,7 +2104,7 @@ private fun TabGrid(browser: Browser, modifier: Modifier, surface: Color) {
                 Spacer(Modifier.weight(1f))
                 Label("${picked.size} selected", size = 18)
                 Spacer(Modifier.weight(1f))
-                Label("Close", Modifier.clip(CircleShape).clickable(enabled = picked.isNotEmpty()) {
+                Label(tr("Close"), Modifier.clip(CircleShape).clickable(enabled = picked.isNotEmpty()) {
                     picked.forEach { t -> browser.tabs.indexOf(t).let { if (it >= 0) browser.close(it) } }
                     stopPicking()
                 }.padding(10.dp), color = if (picked.isEmpty()) CouiTheme.colorScheme.onSurfaceVariant else accent)
@@ -2141,7 +2141,7 @@ private fun TabGrid(browser: Browser, modifier: Modifier, surface: Color) {
             val wide = limits.maxWidth + side * 2
             val bar = measurable.measure(limits.copy(minWidth = wide, maxWidth = wide))
             layout(limits.maxWidth, bar.height) { bar.place(-side, 0) }
-        }) { PanelSearch(query, { query = it }, "Search your tabs") }
+        }) { PanelSearch(query, { query = it }, tr("Search your tabs")) }
         LazyVerticalGrid(
             GridCells.Fixed(2), Modifier.weight(1f).padding(top = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -2209,7 +2209,7 @@ private fun HeaderButton(tap: () -> Unit, content: @Composable () -> Unit) {
 @Composable
 private fun menuItem(key: String, text: String, icon: Int, divider: Boolean = false, checked: Boolean? = null,
                  enabled: Boolean = true) = CouiMenuItem(
-    value = key, text = text, icon = ImageVector.vectorResource(icon), dividerBefore = divider,
+    value = key, text = tr(text), icon = ImageVector.vectorResource(icon), dividerBefore = divider,
     checked = checked, enabled = enabled)
 
 /** The name the server gives, then one found in the address. Android's guess alone often ends in ".bin". */
@@ -2252,7 +2252,7 @@ private fun LinkMenu(browser: Browser) {
                 "copy" -> {
                     context.getSystemService(ClipboardManager::class.java)
                         .setPrimaryClip(ClipData.newPlainText("link", link))
-                    Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, tr("Link copied"), Toast.LENGTH_SHORT).show()
                 }
                 "share" -> {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
@@ -2278,7 +2278,7 @@ private fun FindBar(browser: Browser) {
 
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         TextField(value = text, onValueChange = { text = it; browser.find(it) }, modifier = Modifier.weight(1f),
-            placeholder = "Find in page", autoFocus = true)
+            placeholder = tr("Find in page"), autoFocus = true)
         Label(browser.page.matches, Modifier.padding(horizontal = 8.dp), size = 13)
         Key("↑", "Previous match") { browser.page.web.findNext(false) }
         Key("↓", "Next match") { browser.page.web.findNext(true) }
@@ -2292,9 +2292,9 @@ private fun TranslateBar(browser: Browser, modifier: Modifier) {
     val tab = browser.page
     var choosing by remember { mutableStateOf(false) }
     val action = when (tab.translation) {
-        Translation.OFFER -> "Translate"
-        Translation.FAILED -> "Retry"
-        else -> "Undo"
+        Translation.OFFER -> tr("Translate")
+        Translation.FAILED -> tr("Retry")
+        else -> tr("Undo")
     }
     var dragged by remember { mutableFloatStateOf(0f) }
     val solid = CouiPageDefaults.themeColors().card.compositeOver(
@@ -2322,7 +2322,7 @@ private fun TranslateBar(browser: Browser, modifier: Modifier) {
                     if (tab.translation == Translation.BUSY) Box(Modifier.width(60.dp),
                         contentAlignment = Alignment.Center) { Spinner() }
                     else Box(Modifier.width(60.dp).height(40.dp).clip(CouiCapsuleShape).clickable {
-                        if (action == "Undo") tab.translator.stop() else browser.startTranslation(browser.language)
+                        if (action == tr("Undo")) tab.translator.stop() else browser.startTranslation(browser.language)
                     }, contentAlignment = Alignment.Center) {
                         Label(action, size = 14, color = CouiTheme.colorScheme.accent)
                     }
@@ -2330,22 +2330,22 @@ private fun TranslateBar(browser: Browser, modifier: Modifier) {
             }
         ) {
             Label(when (tab.translation) {
-                Translation.OFFER -> "Translate page?"
-                Translation.BUSY -> "Translating page"
-                Translation.FAILED -> "Translation failed"
-                else -> "Page translated"
+                Translation.OFFER -> tr("Translate page?")
+                Translation.BUSY -> tr("Translating page")
+                Translation.FAILED -> tr("Translation failed")
+                else -> tr("Page translated")
             })
         }
     }
     SingleChoiceDialog(
         visible = choosing,
-        title = "Translate to",
+        title = tr("Translate to"),
         items = LANGUAGES.map { (code, name) -> CouiSingleChoiceItem(code, name) },
         selectedValue = browser.language,
         onItemSelected = { choosing = false; browser.translate(it) },
         onDismissRequest = { choosing = false },
         actionRows = listOf(listOf(CouiDialogAction(
-            if (browser.autoTranslate) "Turn off auto translate" else "Always translate",
+            if (browser.autoTranslate) tr("Turn off auto translate") else tr("Always translate"),
             { choosing = false; browser.toggleAutoTranslate() })))
     )
 }
@@ -2379,24 +2379,24 @@ private fun BrowserMenu(browser: Browser, files: Boolean, app: ((Int) -> Unit)? 
             if (browser.incognito) null else menuItem("history", "History", R.drawable.ic_menu_history),
             menuItem("reopen", "Reopen closed tab", R.drawable.ic_menu_reload, enabled = browser.closed.isNotEmpty()),
             if (browser.incognito) null else menuItem("private", "Private window", R.drawable.ic_menu_site),
-            if (browser.incognito) null else CouiMenuItem(value = "more", text = "More", icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
+            if (browser.incognito) null else CouiMenuItem(value = "more", text = tr("More"), icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
                 children = listOf(
-                    CouiMenuItem(value = "home", text = "Set as homepage"),
-                    CouiMenuItem(value = "homereset", text = "Default homepage"),
-                    CouiMenuItem(value = "export", text = "Export bookmarks and history"),
-                    CouiMenuItem(value = "import", text = "Import backup"),
-                    CouiMenuItem(value = "sites", text = "Site permissions"),
-                    CouiMenuItem(value = "permissions", text = "Reset site permissions"))),
+                    CouiMenuItem(value = "home", text = tr("Set as homepage")),
+                    CouiMenuItem(value = "homereset", text = tr("Default homepage")),
+                    CouiMenuItem(value = "export", text = tr("Export bookmarks and history")),
+                    CouiMenuItem(value = "import", text = tr("Import backup")),
+                    CouiMenuItem(value = "sites", text = tr("Site permissions")),
+                    CouiMenuItem(value = "permissions", text = tr("Reset site permissions")))),
             menuItem("desktop", "Desktop site", R.drawable.ic_menu_desktop, divider = true, checked = browser.desktop),
-            CouiMenuItem(value = "engine", text = "Search engine",
+            CouiMenuItem(value = "engine", text = tr("Search engine"),
                 icon = ImageVector.vectorResource(R.drawable.ic_menu_search), children = engines),
             menuItem("find", "Find in page", R.drawable.ic_menu_search, enabled = browser.page.address != HOME_PAGE),
             menuItem("translate", "Translate page", R.drawable.ic_menu_site),
-            CouiMenuItem(value = "textsize", text = "Text size", icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
+            CouiMenuItem(value = "textsize", text = tr("Text size"), icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
                 children = listOf(75, 100, 125, 150, 175).map {
                     CouiMenuItem(value = "zoom:$it", text = "$it%", selected = it == browser.zoom) }),
             menuItem("reload", "Reload", R.drawable.ic_menu_reload),
-            CouiMenuItem(value = "settings", text = "Settings", icon = CouiIcons.Outlined.Setting, dividerBefore = true)),
+            CouiMenuItem(value = "settings", text = tr("Settings"), icon = CouiIcons.Outlined.Setting, dividerBefore = true)),
         onItemClick = {
             when (it.value) {
                 "desktop" -> browser.toggle(it.value)
@@ -2432,10 +2432,10 @@ private fun BrowserMenu(browser: Browser, files: Boolean, app: ((Int) -> Unit)? 
 @Composable
 private fun WipeDialog(browser: Browser, close: () -> Unit) = Dialog(
     onDismissRequest = close,
-    title = "Delete browsing data?",
-    message = "History, cookies, site data and cache are deleted.",
-    confirmAction = CouiDialogAction("Delete", { close(); browser.clearData() }, style = CouiButtonStyle.Primary),
-    dismissAction = CouiDialogAction("Cancel", close)
+    title = tr("Delete browsing data?"),
+    message = tr("History, cookies, site data and cache are deleted."),
+    confirmAction = CouiDialogAction(tr("Delete"), { close(); browser.clearData() }, style = CouiButtonStyle.Primary),
+    dismissAction = CouiDialogAction(tr("Cancel"), close)
 )
 
 @Composable
@@ -2470,7 +2470,7 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             BackButton { browser.panel = "" }
-            Label(browser.panel.replaceFirstChar { it.uppercase() },
+            Label(tr(browser.panel.replaceFirstChar { it.uppercase() }),
                 Modifier.weight(1f).padding(start = 16.dp), size = 22)
             if (browser.panel == "history") Box {
                 HeaderButton({ menu = true }) { MenuDots() }
@@ -2496,50 +2496,50 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
                 fun Rows(title: String, rows: List<Pair<String, () -> Unit>>) = Group(title = title) {
                     rows.forEachIndexed { i, (name, tap) ->
                         if (i > 0) Divider()
-                        Item(onClick = tap) { Label(name) }
+                        Item(onClick = tap) { Label(tr(name)) }
                     }
                 }
 
                 // a private window keeps no searches and has no bottom bar
-                if (!browser.incognito) Group(title = "Search") {
+                if (!browser.incognito) Group(title = tr("Search")) {
                     val ui = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
                     var noRecent by remember { mutableStateOf(browser.recentOff()) }
-                    Item(summary = { Label("Address bar under the web page", size = 13, color = faint) },
+                    Item(summary = { Label(tr("Address bar under the web page"), size = 13, color = faint) },
                         trailing = { Switch(checked = atBottom, onCheckedChange = moveBar) }
-                    ) { Label("Bottom search bar") }
+                    ) { Label(tr("Bottom search bar")) }
                     Divider()
-                    Item(summary = { Label("New searches are not saved or shown", size = 13, color = faint) },
+                    Item(summary = { Label(tr("New searches are not saved or shown"), size = 13, color = faint) },
                         trailing = {
                             Switch(checked = noRecent, onCheckedChange = {
                                 noRecent = it
                                 ui.edit().putBoolean("no_recent", it).apply()
                             })
                         }
-                    ) { Label("Pause recent searches") }
+                    ) { Label(tr("Pause recent searches")) }
                 }
                 val here = listOfNotNull<Pair<String, () -> Unit>>(
                     if (browser.page.web.canGoForward()) "Forward" to { onPage { browser.forward() } } else null,
                     if (browser.page.found.isNotEmpty()) "Downloads on this page" to { onPage { browser.open = true } } else null)
                 if (here.isNotEmpty()) Rows("This page", here)
                 if (!browser.incognito) Rows("Library", listOf("Bookmarks" to { browser.panel = "bookmarks" }))
-                Group(title = "Privacy") {
+                Group(title = tr("Privacy")) {
                     listOf(Triple("ads", "Ad blocker", browser.blockAds), Triple("popups", "Pop-up blocker", browser.popups),
                         Triple("js", "JavaScript", browser.scripts)
                     ).forEach { (key, name, on) ->
-                        Item(trailing = { Switch(checked = on, onCheckedChange = { browser.toggle(key) }) }) { Label(name) }
+                        Item(trailing = { Switch(checked = on, onCheckedChange = { browser.toggle(key) }) }) { Label(tr(name)) }
                         Divider()
                     }
                     Item(trailing = { Switch(checked = !browser.siteAllowed(), onCheckedChange = { browser.toggleSite() }) }) {
-                        Label("Block ads on this site")
+                        Label(tr("Block ads on this site"))
                     }
                 }
                 if (!browser.incognito) Rows("More", listOf("Filters" to { browser.panel = "filters" }))
             } else if (browser.panel == "filters") {
                 Group {
                     Item(onClick = {
-                        Toast.makeText(context, "Updating filters", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, tr("Updating filters"), Toast.LENGTH_SHORT).show()
                         AdBlock.refresh(true)
-                    }) { Label("Update all filters now", color = accent) }
+                    }) { Label(tr("Update all filters now"), color = accent) }
                 }
                 Group {
                     AdBlock.PRESETS.forEachIndexed { i, p ->
@@ -2551,20 +2551,20 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
                             "App promos" -> "Hides \"open in app\" banners"
                             else -> null
                         }
-                        Item(summary = about?.let { text -> { Label(text, size = 13, color = faint) } }, trailing = {
+                        Item(summary = about?.let { text -> { Label(tr(text), size = 13, color = faint) } }, trailing = {
                             Switch(checked = active, onCheckedChange = { AdBlock.toggle(p); version++ })
-                        }) { Label(p.name) }
+                        }) { Label(tr(p.name)) }
                     }
                 }
             } else if (browser.panel == "permissions") {
                 val all = remember(browser.permissionChange) { browser.permissions() }
-                if (all.isEmpty()) Label("No saved permissions", Modifier.padding(32.dp), color = faint)
+                if (all.isEmpty()) Label(tr("No saved permissions"), Modifier.padding(32.dp), color = faint)
                 else Group {
                     all.forEachIndexed { i, (key, origin, what, allowed) ->
                         if (i > 0) Divider()
                         Item(
                             onClick = { browser.setPermission(key as String, !(allowed as Boolean)) },
-                            summary = { Label("$what: " + if (allowed as Boolean) "Allowed" else "Blocked", size = 13, color = faint) },
+                            summary = { Label("$what: " + if (allowed as Boolean) tr("Allowed") else tr("Blocked"), size = 13, color = faint) },
                             trailing = {
                                 Label("✕", Modifier.clickable { browser.setPermission(key as String, null) }
                                     .semantics { contentDescription = "Forget permission" }.padding(10.dp), color = faint)
@@ -2573,12 +2573,12 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
                     }
                 }
             } else if (browser.panel == "bookmarks") {
-                PanelSearch(query, { query = it }, "Search bookmarks")
+                PanelSearch(query, { query = it }, tr("Search bookmarks"))
                 val found = browser.marks.filter { "${it.title} ${it.url}".contains(query, ignoreCase = true) }
                 if (found.isEmpty()) Column(Modifier.fillMaxWidth().padding(top = 96.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Label(if (query.isEmpty()) "No bookmarks" else "No matches", size = 18, color = faint)
-                    if (query.isEmpty()) Label("Saved pages show up here", Modifier.padding(top = 6.dp), size = 13, color = faint)
+                    Label(if (query.isEmpty()) tr("No bookmarks") else tr("No matches"), size = 18, color = faint)
+                    if (query.isEmpty()) Label(tr("Saved pages show up here"), Modifier.padding(top = 6.dp), size = 13, color = faint)
                 }
                 else Group {
                     found.forEachIndexed { i, mark ->
@@ -2588,7 +2588,7 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
                             summary = { Label(Uri.parse(mark.url).host.orEmpty(), size = 13, color = faint) },
                             trailing = {
                                 Row {
-                                    Label("Edit", Modifier.clickable { browser.editing = mark }.padding(10.dp), size = 14, color = accent)
+                                    Label(tr("Edit"), Modifier.clickable { browser.editing = mark }.padding(10.dp), size = 14, color = accent)
                                     Label("✕", Modifier.clickable { browser.removeMark(mark) }
                                         .semantics { contentDescription = "Remove bookmark" }.padding(10.dp), color = faint)
                                 }
@@ -2599,14 +2599,14 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
             } else {
                 val shown = browser.history.filter { "${it.title} ${it.url}".contains(query, ignoreCase = true) }
                     .distinctBy { it.key }
-                if (searching) PanelSearch(query, { query = it }, "Search history")
-                if (shown.isEmpty()) Label("No history", Modifier.padding(32.dp), color = faint)
+                if (searching) PanelSearch(query, { query = it }, tr("Search history"))
+                if (shown.isEmpty()) Label(tr("No history"), Modifier.padding(32.dp), color = faint)
                 val today = LocalDate.now()
                 shown.groupBy { it.day }.forEach { (day, visits) ->
                     val name = when (day) {
-                        null -> "Earlier"
-                        today -> "Today"
-                        today.minusDays(1) -> "Yesterday"
+                        null -> tr("Earlier")
+                        today -> tr("Today")
+                        today.minusDays(1) -> tr("Yesterday")
                         else -> day.format(DateTimeFormatter.ofPattern("d MMMM yyyy"))
                     }
                     Group(title = name) {
