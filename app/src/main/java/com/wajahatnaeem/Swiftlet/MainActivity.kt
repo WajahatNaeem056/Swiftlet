@@ -310,6 +310,7 @@ open class MainActivity : ComponentActivity() {
         var connections by remember { mutableIntStateOf(listOf(16, 8, 4, 1).first { it <= prefs.getInt("connections", 4).coerceAtLeast(1) }) }
         var split by remember { mutableIntStateOf(prefs.getInt("split", 4)) }
         var verify by remember { mutableStateOf(prefs.getBoolean("verify", true)) }
+        var noRecent by remember { mutableStateOf(prefs.getBoolean("no_recent", false)) }
         var bottomAddress by remember { mutableStateOf(prefs.getBoolean("bottom_bar", false)) }
         var signedIn by remember { mutableStateOf<Boolean?>(null) }
         var status by remember { mutableStateOf(JSONObject()) }
@@ -900,6 +901,17 @@ open class MainActivity : ComponentActivity() {
                                 })
                             }
                         ) { Title("Bottom search bar") }
+                        Divider()
+                        Item(
+                            icon = { Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_history), contentDescription = null) },
+                            summary = { Summary("New searches are not saved or shown") },
+                            trailing = {
+                                Switch(checked = noRecent, onCheckedChange = {
+                                    noRecent = it
+                                    prefs.edit().putBoolean("no_recent", it).apply()
+                                })
+                            }
+                        ) { Title("Pause recent searches") }
                     }
                     Group(title = "Support & About") {
                         LinkRow("Report a problem", "Tell us what isn’t working", CouiIcons.Filled.Info, "$REPO/issues/new")

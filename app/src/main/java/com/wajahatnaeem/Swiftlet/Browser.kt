@@ -1240,8 +1240,11 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         for (i in 0 until saved.length()) add(saved.getString(i))
     }
 
+    /** Set in the app's settings: recent searches are neither saved nor shown. */
+    fun recentOff() = context.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("no_recent", false)
+
     private fun noteSearch(text: String) {
-        if (incognito) return
+        if (incognito || recentOff()) return
         searches.remove(text)
         searches.add(0, text)
         while (searches.size > 4) searches.removeAt(searches.lastIndex)
@@ -1442,19 +1445,21 @@ private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
             style = TextStyle(color = CouiTheme.contentColor, fontSize = 15.sp))
         Act(R.drawable.ic_eye, "Show") { revealed = if (revealed == null) copied() else null }
     }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label("Recent searches", Modifier.weight(1f), size = 18)
-        if (browser.searches.isNotEmpty()) Box(Modifier.size(44.dp).clip(CircleShape).clickable { wiping = true },
-            contentAlignment = Alignment.Center) {
-            Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_trash), contentDescription = "Clear searches", tint = faint)
+    if (!browser.recentOff()) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label("Recent searches", Modifier.weight(1f), size = 18)
+            if (browser.searches.isNotEmpty()) Box(Modifier.size(44.dp).clip(CircleShape).clickable { wiping = true },
+                contentAlignment = Alignment.Center) {
+                Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_trash), contentDescription = "Clear searches", tint = faint)
+            }
         }
-    }
-    if (typed.isEmpty()) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        browser.searches.forEach { word ->
-            Box(Modifier.clip(CouiCapsuleShape).background(CouiTheme.contentColor.copy(alpha = 0.1f))
-                .clickable { open(word) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Label(if (word.length > 22) word.take(22) + "\u2026" else word, size = 13)
+        if (typed.isEmpty()) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            browser.searches.forEach { word ->
+                Box(Modifier.clip(CouiCapsuleShape).background(CouiTheme.contentColor.copy(alpha = 0.1f))
+                    .clickable { open(word) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Label(if (word.length > 22) word.take(22) + "\u2026" else word, size = 13)
+                }
             }
         }
     }
