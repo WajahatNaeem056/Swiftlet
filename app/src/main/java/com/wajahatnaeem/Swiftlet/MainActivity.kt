@@ -310,6 +310,7 @@ open class MainActivity : ComponentActivity() {
         var connections by remember { mutableIntStateOf(listOf(16, 8, 4, 1).first { it <= prefs.getInt("connections", 4).coerceAtLeast(1) }) }
         var split by remember { mutableIntStateOf(prefs.getInt("split", 4)) }
         var verify by remember { mutableStateOf(prefs.getBoolean("verify", true)) }
+        var bottomAddress by remember { mutableStateOf(prefs.getBoolean("bottom_bar", false)) }
         var signedIn by remember { mutableStateOf<Boolean?>(null) }
         var status by remember { mutableStateOf(JSONObject()) }
         var history by remember { mutableStateOf(JSONArray()) }
@@ -481,7 +482,7 @@ open class MainActivity : ComponentActivity() {
         BackHandler(downloadPage) { downloadPage = false; error = "" }
         BackHandler(legalPage != null) { legalPage = null }
         BackHandler(marked.isNotEmpty()) { marked = emptySet() }
-        Scaffold(bottomBar = { if (!((proxyPage || telegramPage || downloadPage || legalPage != null) && tab != 2) && !(tab == 2 && (browser?.panel in listOf("tabs", "history", "filters", "bookmarks", "permissions", "console", "settings") || browser?.barHidden == true))) Tabs(tab) { tab = it; error = ""; marked = emptySet() } }) { pad ->
+        Scaffold(bottomBar = { if (!((proxyPage || telegramPage || downloadPage || legalPage != null) && tab != 2) && !(tab == 2 && (browser?.panel in listOf("tabs", "history", "filters", "bookmarks", "permissions", "console", "settings") || browser?.barHidden == true)) && !(tab == 2 && bottomAddress && theBrowser().page.address != HOME_PAGE)) Tabs(tab) { tab = it; error = ""; marked = emptySet() } }) { pad ->
             if (tab == 2) {
                 val light = CouiTheme.contentColor.luminance() < 0.5f
                 fun topColor() = browser?.takeIf { it.panel == "" || it.panel == "menu" }?.page
@@ -517,7 +518,9 @@ open class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    exit = { tab = 0 }
+                    exit = { tab = 0 },
+                    atBottom = bottomAddress,
+                    app = { tab = it; error = ""; marked = emptySet() }
                 )
                 return@Scaffold
             }
@@ -886,6 +889,17 @@ open class MainActivity : ComponentActivity() {
                                 })
                             }
                         ) { Title("Grab all") }
+                        Divider()
+                        Item(
+                            icon = { Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_search), contentDescription = null) },
+                            summary = { Summary("Address bar under the web page") },
+                            trailing = {
+                                Switch(checked = bottomAddress, onCheckedChange = {
+                                    bottomAddress = it
+                                    prefs.edit().putBoolean("bottom_bar", it).apply()
+                                })
+                            }
+                        ) { Title("Bottom search bar") }
                     }
                     Group(title = "Support & About") {
                         LinkRow("Report a problem", "Tell us what isn’t working", CouiIcons.Filled.Info, "$REPO/issues/new")

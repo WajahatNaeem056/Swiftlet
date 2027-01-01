@@ -1515,7 +1515,9 @@ private fun readColor(tab: Page, view: WebView) = view.evaluateJavascript(PAGE_C
 fun BrowserPage(
     browser: Browser, modifier: Modifier, bottom: androidx.compose.ui.unit.Dp,
     download: (String) -> Unit, youtube: (String) -> Unit, exit: () -> Unit,
-    playlist: ((String) -> Unit)? = null      // not in the private window, which has no Python
+    playlist: ((String) -> Unit)? = null,     // not in the private window, which has no Python
+    atBottom: Boolean = false,                // address bar under the page
+    app: ((Int) -> Unit)? = null              // opens another page of the app
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -1766,7 +1768,9 @@ fun BrowserPage(
         contentAlignment = Alignment.Center
     ) { Label(sign, size = 22) }
 
-    Column(modifier) {
+    // the start page stays as it is
+    val low = atBottom && tab.address != HOME_PAGE
+    val bar: @Composable () -> Unit = {
         AnimatedVisibility((!browser.barHidden || browser.panel == "menu") &&
             !(browser.query != null && tab.address == HOME_PAGE),      // searching takes the whole start page
             enter = expandVertically(), exit = shrinkVertically()) {
@@ -1826,10 +1830,14 @@ fun BrowserPage(
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         repeat(3) { Box(Modifier.size(4.5.dp).clip(CircleShape).background(CouiTheme.contentColor)) }
                     }
-                    BrowserMenu(browser, items.isNotEmpty())
+                    BrowserMenu(browser, items.isNotEmpty(), app.takeIf { low })
                 }
             }
         }
+    }
+
+    Column(if (low) modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)) else modifier) {
+        if (!low) bar()
         if (browser.finding) FindBar(browser)
         if (tab.progress < 100) Box(
             Modifier.fillMaxWidth(tab.progress / 100f).height(2.dp).background(CouiTheme.colorScheme.accent))
@@ -1857,7 +1865,7 @@ fun BrowserPage(
                 Modifier.align(Alignment.TopCenter))
             if (tab.error.isNotEmpty()) LoadError(tab.address, tab.error) { tab.web.reload() }
             if (items.isNotEmpty() && !browser.open) Box(
-                Modifier.align(Alignment.BottomEnd).padding(bottom = bottom).padding(16.dp).size(60.dp).clip(CircleShape)
+                Modifier.align(Alignment.BottomEnd).padding(bottom = if (low) 0.dp else bottom).padding(16.dp).size(60.dp).clip(CircleShape)
                     .background(CouiTheme.colorScheme.accent).clickable {
                         // a video page goes straight to its sheet, the list is only for files found on other pages
                         when {
@@ -1880,6 +1888,7 @@ fun BrowserPage(
                 }
             }
         }
+        if (low) bar()
     }
 }
 
@@ -2169,7 +2178,7 @@ private fun Spinner() {
 
 /** The browser's three-dot menu. */
 @Composable
-private fun BrowserMenu(browser: Browser, files: Boolean) {
+private fun BrowserMenu(browser: Browser, files: Boolean, app: ((Int) -> Unit)? = null) {
     val context = LocalContext.current
     val engines = ENGINES.keys.map { CouiMenuItem(value = it, text = it, selected = it == browser.engine) }
     Menu(
@@ -2178,6 +2187,8 @@ private fun BrowserMenu(browser: Browser, files: Boolean) {
         expanded = browser.panel == "menu", onDismissRequest = { browser.panel = "" },
         items = listOfNotNull(
             menuItem("new", "New tab", R.drawable.ic_menu_add),
+            if (app == null) null else menuItem("app:0", "Downloads", R.drawable.ic_menu_code),
+            if (app == null) null else menuItem("app:1", "App settings", R.drawable.ic_menu_site),
             if (browser.incognito) null else menuItem("mark", if (browser.marked()) "Remove bookmark" else "Add bookmark",
                 if (browser.marked()) R.drawable.ic_menu_star_filled else R.drawable.ic_menu_star),
             if (browser.incognito) null else menuItem("history", "History", R.drawable.ic_menu_history),
@@ -2210,6 +2221,7 @@ private fun BrowserMenu(browser: Browser, files: Boolean) {
                     browser.panel = ""
                     when (it.value) {
                         "new" -> browser.newTab()
+                        "app:0", "app:1" -> app?.invoke(it.value.substringAfter(':').toInt())
                         "mark" -> browser.toggleMark()
                         "reopen" -> browser.reopen()
                         "private" -> context.startActivity(Intent(context, PrivateActivity::class.java))
