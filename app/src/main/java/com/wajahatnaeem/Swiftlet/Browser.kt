@@ -604,7 +604,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 if (blocking(tab)) view.evaluateJavascript(AdBlock.NAMES) { names ->
                     view.evaluateJavascript(AdBlock.script(url, names), null)
                 }
-                if (incognito) return
+                if (incognito || recentOff()) return
                 val visit = Visit(url, view.title ?: url, System.currentTimeMillis())
                 history.removeAll { it.url == url || it.key == visit.key }
                 history.add(0, visit)
@@ -1394,7 +1394,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         for (i in 0 until saved.length()) add(saved.getString(i))
     }
 
-    /** Set in the browser's settings: recent searches are neither saved nor shown. */
+    /** Set in the browser's settings: history is not saved, recent searches are hidden. */
     fun recentOff() = context.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("no_recent", false)
 
     private fun noteSearch(text: String) {
@@ -2508,14 +2508,14 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
                         trailing = { Switch(checked = atBottom, onCheckedChange = moveBar) }
                     ) { Label(tr("Bottom search bar")) }
                     Divider()
-                    Item(summary = { Label(tr("New searches are not saved or shown"), size = 13, color = faint) },
+                    Item(summary = { Label(tr("New history is not saved, recent searches are hidden"), size = 13, color = faint) },
                         trailing = {
                             Switch(checked = noRecent, onCheckedChange = {
                                 noRecent = it
                                 ui.edit().putBoolean("no_recent", it).apply()
                             })
                         }
-                    ) { Label(tr("Pause recent searches")) }
+                    ) { Label(tr("Pause history and searches")) }
                 }
                 val here = listOfNotNull<Pair<String, () -> Unit>>(
                     if (browser.page.web.canGoForward()) "Forward" to { onPage { browser.forward() } } else null,
