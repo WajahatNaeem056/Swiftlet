@@ -193,6 +193,21 @@ private const val YOUTUBE_AWAKE = """(() => {
   document.addEventListener('load', unblock, true);
 })()"""
 
+/** What is playing, for the media card. */
+private const val NOW_PLAYING = """(() => {
+  const all = [...document.querySelectorAll('video')];
+  const video = all.find(v => !v.paused) || all[0];
+  if (!video) return null;
+  const about = navigator.mediaSession?.metadata;
+  const id = new URLSearchParams(location.search).get('v');
+  const art = about?.artwork?.length ? about.artwork[about.artwork.length - 1].src
+    : id && /youtube[.]com/.test(location.hostname) ? 'https://i.ytimg.com/vi/' + encodeURIComponent(id) + '/hqdefault.jpg' : '';
+  return { title: about?.title || document.title, artist: about?.artist || '', art: art,
+    position: Math.round(video.currentTime * 1000),
+    duration: Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : 0,
+    playing: !video.paused };
+})()"""
+
 /** Fills the page with the playing video and returns its width and height, or null. */
 private const val FLOAT_ON = """(() => {
   const all = [...document.querySelectorAll('video')].filter(v => v.videoWidth > 0);
@@ -848,7 +863,25 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             web.evaluateJavascript(if (play) "document.querySelector('video')?.play()"
                 else "window.__swKeep = false; document.querySelectorAll('video').forEach(v => v.pause())", null)
         }
+        PlaybackService.seek = { to ->
+            web.evaluateJavascript("document.querySelectorAll('video').forEach(v => v.currentTime = ${to / 1000.0})", null)
+        }
         PlaybackService.start(context, web.title.orEmpty())
+        report(web)
+    }
+
+    /** Tells the media card what is playing, once a second while the page plays on. */
+    private fun report(web: WebView) {
+        if (behind !== web) return
+        web.evaluateJavascript(NOW_PLAYING) { answer ->
+            if (behind !== web) return@evaluateJavascript
+            runCatching {
+                val now = org.json.JSONObject(answer)
+                PlaybackService.update(PlaybackService.Info(now.getString("title"), now.getString("artist"),
+                    now.getString("art"), now.getLong("position"), now.getLong("duration"), now.getBoolean("playing")))
+            }
+            Handler(Looper.getMainLooper()).postDelayed({ report(web) }, 1000)
+        }
     }
 
     private fun stopBehind() {
@@ -856,6 +889,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         behind = null
         (web as? PlayerWebView)?.stayVisible = false
         PlaybackService.control = null
+        PlaybackService.seek = null
         PlaybackService.stop(context)
     }
 

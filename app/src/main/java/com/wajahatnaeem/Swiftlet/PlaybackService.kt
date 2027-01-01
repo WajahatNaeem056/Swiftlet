@@ -3,18 +3,34 @@ package com.wajahatnaeem.Swiftlet
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.webkit.WebView
+import java.net.URL
+import kotlin.concurrent.thread
 
 /** Keeps sound going after the floating window is closed, with controls in the notification. */
 class PlaybackService : Service() {
     companion object {
         /** Set by the browser: true plays, false pauses. */
         var control: ((Boolean) -> Unit)? = null
+
+        /** Set by the browser: moves the video to a position in milliseconds. */
+        var seek: ((Long) -> Unit)? = null
+
+        private var running: PlaybackService? = null
+
+        /** What the page says is playing, for the media card. */
+        fun update(info: Info) {
+            running?.apply(info)
+        }
 
         fun start(context: Context, title: String) {
             context.startForegroundService(Intent(context, PlaybackService::class.java).putExtra("title", title))
@@ -27,16 +43,71 @@ class PlaybackService : Service() {
 
     private var session: MediaSession? = null
     private var title = ""
+    private var artist = ""
+    private var duration = 0L
+    private var position = PlaybackState.PLAYBACK_POSITION_UNKNOWN
+    private var playing = true
+    private var artUrl = ""
+    private var art: Bitmap? = null
+
+    class Info(val title: String, val artist: String, val art: String, val position: Long,
+               val duration: Long, val playing: Boolean)
+
+    private fun apply(info: Info) {
+        val changed = info.title != title || info.artist != artist || info.duration != duration ||
+            info.playing != playing
+        title = info.title
+        artist = info.artist
+        duration = info.duration
+        position = info.position
+        playing = info.playing
+        if (info.art != artUrl) load(info.art)
+        if (changed) show(playing) else state()
+    }
+
+    private fun load(url: String) {
+        artUrl = url
+        art = null
+        if (!url.startsWith("https://")) return
+        thread {
+            val picture = runCatching {
+                val link = URL(url).openConnection()
+                link.connectTimeout = 10000
+                link.readTimeout = 10000
+                link.getInputStream().use { BitmapFactory.decodeStream(it) }
+            }.getOrNull() ?: return@thread
+            Handler(Looper.getMainLooper()).post {
+                if (running === this && url == artUrl) {
+                    art = picture
+                    show(playing)
+                }
+            }
+        }
+    }
+
+    private fun state() {
+        session?.setPlaybackState(PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP or
+                PlaybackState.ACTION_SEEK_TO)
+            .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, position, 1f)
+            .build())
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        running = this
         session = MediaSession(this, "playback").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = set(true)
                 override fun onPause() = set(false)
                 override fun onStop() = end()
+                override fun onSeekTo(pos: Long) {
+                    seek?.invoke(pos)
+                    position = pos
+                    state()
+                }
             })
             isActive = true
         }
@@ -73,12 +144,14 @@ class PlaybackService : Service() {
 
     private fun show(playing: Boolean) {
         val media = session ?: return
-        media.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title).build())
-        media.setPlaybackState(PlaybackState.Builder()
-            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
-            .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
-            .build())
+        this.playing = playing
+        val about = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+        if (duration > 0) about.putLong(MediaMetadata.METADATA_KEY_DURATION, duration)
+        art?.let { about.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+        media.setMetadata(about.build())
+        state()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("play", "Playing video", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, packageManager.getLaunchIntentForPackage(packageName)!!,
@@ -86,6 +159,8 @@ class PlaybackService : Service() {
         startForeground(8, Notification.Builder(this, "play")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
+            .setContentText(artist)
+            .setLargeIcon(art)
             .setContentIntent(open)
             .addAction(if (playing) button("pause", "Pause", android.R.drawable.ic_media_pause)
                 else button("play", "Play", android.R.drawable.ic_media_play))
@@ -95,6 +170,7 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        running = null
         session?.release()
         session = null
         super.onDestroy()
