@@ -331,7 +331,7 @@ open class MainActivity : ComponentActivity() {
         var ranging by remember { mutableStateOf<MatchResult?>(null) }
         var allOn by remember { mutableStateOf(prefs.getBoolean("all", false)) }     // Grab all
         // The web page video waiting for a choice in the sheet
-        var whole by remember { mutableStateOf<List<String>?>(null) }     // a playlist waiting for its quality
+        var whole by remember { mutableStateOf<List<JSONObject>?>(null) }     // a playlist waiting for a selection
         var choices by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }     // with the link asked for
         var card by remember(link) { mutableStateOf<JSONObject?>(null) }     // Home: the video in the field
 
@@ -429,12 +429,12 @@ open class MainActivity : ComponentActivity() {
             )
             askBackground()
         }
-        fun startAll(urls: List<String>) {
+        fun startAll(urls: List<String>, quality: Int = 0) {
             startForegroundService(
                 Intent(this@MainActivity, DownloadService::class.java)
                     .putStringArrayListExtra("links", ArrayList(urls))
                     .putExtra("connections", connections).putExtra("split", split)
-                    .putExtra("verify", verify).putExtra("sha", "").putExtra("quality", 0).putExtra("limit", limit)
+                    .putExtra("verify", verify).putExtra("sha", "").putExtra("quality", quality).putExtra("limit", limit)
             )
             askBackground()
         }
@@ -509,8 +509,8 @@ open class MainActivity : ComponentActivity() {
                         scope.launch {
                             try {
                                 whole = withContext(Dispatchers.IO) {
-                                    val found = JSONArray(bridge(this@MainActivity).callAttr("expand", url).toString())
-                                    (0 until found.length()).map { found.getString(it) }
+                                    val found = JSONArray(bridge(this@MainActivity).callAttr("expand_details", url).toString())
+                                    (0 until found.length()).map { found.getJSONObject(it) }
                                 }
                             } catch (e: Exception) {
                                 say(e.message ?: e.javaClass.simpleName)
@@ -654,11 +654,11 @@ open class MainActivity : ComponentActivity() {
                                 .containsMatchIn(link)
                             if (many) {
                                 val asked = link
-                                val go: (List<String>) -> Unit = { startAll(it) }
+                                val go: (List<JSONObject>) -> Unit = { whole = it }
                                 py {
-                                    val found = JSONArray(bridge(this@MainActivity).callAttr("expand", asked).toString())
-                                    val urls = (0 until found.length()).map { found.getString(it) }
-                                    // a single video gets the card, several start together
+                                    val found = JSONArray(bridge(this@MainActivity).callAttr("expand_details", asked).toString())
+                                    val urls = (0 until found.length()).map { found.getJSONObject(it) }
+                                    // a single video gets the card, several are chosen on the selection page
                                     if (urls.size == 1) offer(asked.trim(), show)
                                     else withContext(Dispatchers.Main) { go(urls) }
                                 }
@@ -897,17 +897,8 @@ open class MainActivity : ComponentActivity() {
                 }
             }
         }
-        whole?.let { urls ->
-            Dialog(
-                onDismissRequest = { whole = null },
-                title = "Download ${urls.size} videos",
-                message = "Choose the highest quality.",
-                neutralAction = CouiDialogAction("360p", {
-                    whole = null; startAll(urls.map { it.replace("#max=720", "#max=360") })
-                }),
-                confirmAction = CouiDialogAction("720p", { whole = null; startAll(urls) }, style = CouiButtonStyle.Primary),
-                dismissAction = CouiDialogAction("Cancel", { whole = null })
-            )
+        whole?.let { videos ->
+            PlaylistSheet(videos, close = { whole = null }) { urls, quality -> whole = null; startAll(urls, quality) }
         }
         choices?.let { (url, found) ->
             VideoSheet(found, close = { choices = null }) { quality -> choices = null; start(url, quality) }

@@ -147,36 +147,6 @@ private val VIDEO_PAGE = Regex(
         """|reddit\.com/(r|user)/\w+/(comments|s)/\w+|snapchat\.com/(spotlight|t|p)/[\w-]+"""
 )
 
-// a small download button on every video of a YouTube playlist; a tap comes back as a swiftlet-dl: address
-private const val PLAYLIST_BUTTONS = """(function () {
-    if (window.swiftletRows) return;
-    window.swiftletRows = true;
-    var rows = 'ytm-playlist-panel-video-renderer, ytm-playlist-video-renderer';
-    function add() {
-        document.querySelectorAll(rows).forEach(function (row) {
-            if (row.querySelector(':scope > .swiftlet-dl')) return;
-            var button = document.createElement('div');
-            button.className = 'swiftlet-dl';
-            button.textContent = '\u2193';
-            button.setAttribute('role', 'button');
-            button.setAttribute('aria-label', 'Download');
-            button.style.cssText = 'position:absolute;right:40px;top:50%;margin-top:-16px;width:32px;height:32px;' +
-                'border-radius:16px;background:#1a8cff;color:#fff;font:bold 20px/32px sans-serif;text-align:center;z-index:5';
-            button.addEventListener('click', function (event) {
-                event.preventDefault();
-                event.stopPropagation();
-                var link = row.querySelector('a[href*="watch?v="]');
-                var id = link && new URL(link.href, location.href).searchParams.get('v');
-                if (id) location.href = 'swiftlet-dl:https://m.youtube.com/watch?v=' + id;
-            }, true);
-            row.style.position = 'relative';
-            row.appendChild(button);
-        });
-    }
-    add();
-    new MutationObserver(add).observe(document.documentElement, { childList: true, subtree: true });
-})()"""
-
 internal const val PRIVATE_PREFS = "browser_private"
 
 private fun copySettings(context: Context, into: android.content.SharedPreferences) {
@@ -267,7 +237,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     private val prefs = context.getSharedPreferences(if (incognito) PRIVATE_PREFS else "browser", Context.MODE_PRIVATE)
         .also { if (incognito) copySettings(context, it) }
     var open by mutableStateOf(false)          // the list of found files
-    var wanted by mutableStateOf<String?>(null)     // a video picked with a button inside the page
     var held by mutableStateOf("")             // link under a long press
     var heldAt by mutableStateOf(IntOffset.Zero) // where the finger went down
     var asked by mutableStateOf<Asked?>(null)  // a tapped download waiting for an answer
@@ -424,12 +393,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
             // links that open other apps would only show an error page
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (request.url.scheme == "swiftlet-dl") {
-                    // only a tap on a YouTube page may ask for this
-                    if (request.hasGesture() && onSite(tab.address, listOf("youtube.com")))
-                        wanted = request.url.toString().removePrefix("swiftlet-dl:")
-                    return true
-                }
                 if (hijack(view, tab, request)) return true
                 if (request.url.scheme !in listOf("http", "https")) {
                     // only a tap may leave the browser, never a page on its own
@@ -497,7 +460,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             override fun onPageFinished(view: WebView, url: String) {
                 readColor(tab, view)
                 if (!url.startsWith("http") || url == HOME_PAGE) return
-                if (onSite(url, listOf("youtube.com"))) view.evaluateJavascript(PLAYLIST_BUTTONS, null)
                 view.evaluateJavascript("document.documentElement.lang") { answer ->
                     tab.source = answer.trim('"').substringBefore('-').lowercase()
                     if (scripts && tab.source.isNotEmpty() && tab.source != language.substringBefore('-')) {
@@ -1587,10 +1549,6 @@ fun BrowserPage(
         )
     }
     val items = listOfNotNull(page) + tab.found
-
-    LaunchedEffect(browser.wanted) {
-        browser.wanted?.let { browser.wanted = null; browser.share(it); youtube(it) }
-    }
 
     // a file found on the page opens the same card as a tapped download
     fun ask(url: String) { browser.open = false; browser.asked = Asked(url, fileName(url, null, null), 0) }

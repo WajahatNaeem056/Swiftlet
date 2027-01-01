@@ -122,7 +122,17 @@ MOST = 100      # items taken from one playlist
 MIX = 25        # a Mix never really ends
 
 
-def expand(url):
+def _row(entry):
+    return {"url": entry["url"] + "#max=720", "id": entry.get("id") or "",
+            "title": entry.get("title") or "", "seconds": int(entry.get("duration") or 0)}
+
+
+def _rows(rows, details):
+    """The rows for the selection page, or only their links."""
+    return rows if details else [r["url"] for r in rows]
+
+
+def expand(url, details=False):
     """The links of everything behind one link: a YouTube playlist or an Instagram post.
     A link with nothing more in it comes back alone."""
     listed = parse_qs(urlparse(url).query).get("list", [""])[0]
@@ -133,24 +143,24 @@ def expand(url):
         options.update(extract_flat="in_playlist", noplaylist=False, playlistend=MIX)
         with yt_dlp.YoutubeDL(options) as y:
             info = y.extract_info(f"https://www.youtube.com/watch?v={seed}&list={listed}", download=False)
-        links = [e["url"] + "#max=720" for e in info.get("entries") or [] if e and e.get("url")]
-        return links[:MIX] or [video + "#max=720"]
+        links = [_row(e) for e in info.get("entries") or [] if e and e.get("url")]
+        return _rows(links[:MIX] or [{"url": video + "#max=720"}], details)
     if _youtube(url) and listed:
         options["extract_flat"] = "in_playlist"
         with yt_dlp.YoutubeDL(options) as y:
             info = y.extract_info("https://www.youtube.com/playlist?list=" + listed, download=False)
-        links = [e["url"] + "#max=720" for e in info.get("entries") or [] if e and e.get("url")]
+        links = [_row(e) for e in info.get("entries") or [] if e and e.get("url")]
         if not links:
             raise ValueError("No videos were found in this playlist.")
-        return links[:MOST]
+        return _rows(links[:MOST], details)
     if _is_site(url, "instagram.com"):
         try:
             count = len(list(_extract(options, url).get("entries") or []))
         except yt_dlp.utils.DownloadError:
-            return [url]                # the download itself has another way to try
+            return _rows([{"url": url}], details)  # the download itself has another way to try
         if count > 1:
-            return [f"{url.split('#')[0]}#item={n}" for n in range(1, count + 1)]
-    return [url]
+            return _rows([{"url": f"{url.split('#')[0]}#item={n}"} for n in range(1, count + 1)], details)
+    return _rows([{"url": url}], details)
 
 
 def _mark(url):
