@@ -2,11 +2,11 @@ package com.wajahatnaeem.Swiftlet
 
 import java.util.Locale
 
-private val LANGUAGES = listOf("tr", "ru", "zh", "vi")
+private val UI_LANGUAGES = listOf("tr", "ru", "zh", "vi")
 
 /** The text in the phone's (or the app's) language. English, and anything not listed here, stays as it is. */
 internal fun tr(text: String): String {
-    val at = LANGUAGES.indexOf(Locale.getDefault().language)
+    val at = UI_LANGUAGES.indexOf(Locale.getDefault().language)
     return if (at < 0) text else TEXTS[text]?.get(at) ?: text
 }
 
