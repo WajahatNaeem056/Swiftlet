@@ -199,13 +199,24 @@ private const val NOW_PLAYING = """(() => {
   const video = all.find(v => !v.paused) || all[0];
   if (!video) return null;
   const about = navigator.mediaSession?.metadata;
+  const player = /youtube[.]com/.test(location.hostname) ? document.getElementById('movie_player') : null;
+  const data = player?.getVideoData?.();
   const id = new URLSearchParams(location.search).get('v');
   const art = about?.artwork?.length ? about.artwork[about.artwork.length - 1].src
     : id && /youtube[.]com/.test(location.hostname) ? 'https://i.ytimg.com/vi/' + encodeURIComponent(id) + '/hqdefault.jpg' : '';
-  return { title: about?.title || document.title, artist: about?.artist || '', art: art,
+  return { title: about?.title || document.title, artist: about?.artist || data?.author || '', art: art,
+    skips: !!player?.nextVideo,
     position: Math.round(video.currentTime * 1000),
     duration: Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : 0,
     playing: !video.paused };
+})()"""
+
+/** The previous video of a playlist. False when there is none, so the page goes back instead. */
+private const val PREVIOUS_IN_LIST = """(() => {
+  const player = document.getElementById('movie_player');
+  if (!(player?.getPlaylistIndex?.() > 0)) return false;
+  player.previousVideo();
+  return true;
 })()"""
 
 /** Fills the page with the playing video and returns its width and height, or null. */
@@ -865,6 +876,10 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         PlaybackService.seek = { to ->
             web.evaluateJavascript("document.querySelectorAll('video').forEach(v => v.currentTime = ${to / 1000.0})", null)
         }
+        PlaybackService.skip = { next ->
+            if (next) web.evaluateJavascript("document.getElementById('movie_player')?.nextVideo()", null)
+            else web.evaluateJavascript(PREVIOUS_IN_LIST) { done -> if (done != "true" && web.canGoBack()) web.goBack() }
+        }
         PlaybackService.start(context, web.title.orEmpty())
         report(web)
     }
@@ -877,7 +892,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             runCatching {
                 val now = org.json.JSONObject(answer)
                 PlaybackService.update(PlaybackService.Info(now.getString("title"), now.getString("artist"),
-                    now.getString("art"), now.getLong("position"), now.getLong("duration"), now.getBoolean("playing")))
+                    now.getString("art"), now.getLong("position"), now.getLong("duration"), now.getBoolean("playing"),
+                    now.getBoolean("skips")))
             }
             Handler(Looper.getMainLooper()).postDelayed({ report(web) }, 1000)
         }
@@ -889,6 +905,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         (web as? PlayerWebView)?.stayVisible = false
         PlaybackService.control = null
         PlaybackService.seek = null
+        PlaybackService.skip = null
         PlaybackService.stop(context)
     }
 

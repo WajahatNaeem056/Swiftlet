@@ -25,6 +25,9 @@ class PlaybackService : Service() {
         /** Set by the browser: moves the video to a position in milliseconds. */
         var seek: ((Long) -> Unit)? = null
 
+        /** Set by the browser: true goes to the next video, false to the previous one. */
+        var skip: ((Boolean) -> Unit)? = null
+
         private var running: PlaybackService? = null
 
         /** What the page says is playing, for the media card. */
@@ -47,15 +50,17 @@ class PlaybackService : Service() {
     private var duration = 0L
     private var position = PlaybackState.PLAYBACK_POSITION_UNKNOWN
     private var playing = true
+    private var skips = false
     private var artUrl = ""
     private var art: Bitmap? = null
 
     class Info(val title: String, val artist: String, val art: String, val position: Long,
-               val duration: Long, val playing: Boolean)
+               val duration: Long, val playing: Boolean, val skips: Boolean)
 
     private fun apply(info: Info) {
         val changed = info.title != title || info.artist != artist || info.duration != duration ||
-            info.playing != playing
+            info.playing != playing || info.skips != skips
+        skips = info.skips
         title = info.title
         artist = info.artist
         duration = info.duration
@@ -88,7 +93,8 @@ class PlaybackService : Service() {
     private fun state() {
         session?.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP or
-                PlaybackState.ACTION_SEEK_TO)
+                PlaybackState.ACTION_SEEK_TO or
+                (if (skips) PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SKIP_TO_NEXT else 0L))
             .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, position, 1f)
             .build())
     }
@@ -103,6 +109,8 @@ class PlaybackService : Service() {
                 override fun onPlay() = set(true)
                 override fun onPause() = set(false)
                 override fun onStop() = end()
+                override fun onSkipToNext() { skip?.invoke(true) }
+                override fun onSkipToPrevious() { skip?.invoke(false) }
                 override fun onSeekTo(pos: Long) {
                     seek?.invoke(pos)
                     position = pos
@@ -117,7 +125,8 @@ class PlaybackService : Service() {
         when (intent?.action) {
             "play" -> set(true)
             "pause" -> set(false)
-            "stop" -> end()
+            "next" -> skip?.invoke(true)
+            "previous" -> skip?.invoke(false)
             else -> {
                 title = intent?.getStringExtra("title").orEmpty()
                 show(true)
@@ -156,17 +165,19 @@ class PlaybackService : Service() {
             NotificationChannel("play", "Playing video", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, packageManager.getLaunchIntentForPackage(packageName)!!,
             PendingIntent.FLAG_IMMUTABLE)
-        startForeground(8, Notification.Builder(this, "play")
+        val card = Notification.Builder(this, "play")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(artist)
             .setLargeIcon(art)
             .setContentIntent(open)
-            .addAction(if (playing) button("pause", "Pause", android.R.drawable.ic_media_pause)
-                else button("play", "Play", android.R.drawable.ic_media_play))
-            .addAction(button("stop", "Stop", android.R.drawable.ic_menu_close_clear_cancel))
-            .setStyle(Notification.MediaStyle().setMediaSession(media.sessionToken).setShowActionsInCompactView(0, 1))
-            .build())
+        if (skips) card.addAction(button("previous", "Previous", android.R.drawable.ic_media_previous))
+        card.addAction(if (playing) button("pause", "Pause", android.R.drawable.ic_media_pause)
+            else button("play", "Play", android.R.drawable.ic_media_play))
+        if (skips) card.addAction(button("next", "Next", android.R.drawable.ic_media_next))
+        val style = Notification.MediaStyle().setMediaSession(media.sessionToken)
+        if (skips) style.setShowActionsInCompactView(0, 1, 2) else style.setShowActionsInCompactView(0)
+        startForeground(8, card.setStyle(style).build())
     }
 
     override fun onDestroy() {
