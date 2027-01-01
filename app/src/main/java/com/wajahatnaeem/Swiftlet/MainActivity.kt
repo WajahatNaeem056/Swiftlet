@@ -483,7 +483,7 @@ open class MainActivity : ComponentActivity() {
         BackHandler(downloadPage) { downloadPage = false; error = "" }
         BackHandler(legalPage != null) { legalPage = null }
         BackHandler(marked.isNotEmpty()) { marked = emptySet() }
-        Scaffold(bottomBar = { if (!((proxyPage || telegramPage || downloadPage || legalPage != null) && tab != 2) && !(tab == 2 && (browser?.panel in listOf("tabs", "history", "filters", "bookmarks", "permissions", "console", "settings") || browser?.barHidden == true)) && !(tab == 2 && bottomAddress && theBrowser().page.address != HOME_PAGE)) Tabs(tab) { tab = it; error = ""; marked = emptySet() } }) { pad ->
+        Scaffold(bottomBar = { if (browser?.floating != true && !((proxyPage || telegramPage || downloadPage || legalPage != null) && tab != 2) && !(tab == 2 && (browser?.panel in listOf("tabs", "history", "filters", "bookmarks", "permissions", "console", "settings") || browser?.barHidden == true)) && !(tab == 2 && bottomAddress && theBrowser().page.address != HOME_PAGE)) Tabs(tab) { tab = it; error = ""; marked = emptySet() } }) { pad ->
             if (tab == 2) {
                 val light = CouiTheme.contentColor.luminance() < 0.5f
                 fun topColor() = browser?.takeIf { it.panel == "" || it.panel == "menu" }?.page

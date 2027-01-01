@@ -169,6 +169,33 @@ private val ENGINES = linkedMapOf("Google" to "https://www.google.com/search?q="
 
 /** The built-in start page. ".invalid" never resolves; the WebView gets an empty page and Compose draws over it. */
 internal const val HOME_PAGE = "https://swiftlet.invalid/"
+
+private const val HAS_VIDEO = "[...document.querySelectorAll('video')].some(v => v.videoWidth > 0)"
+
+/** Fills the page with the playing video and returns its width and height, or null. */
+private const val FLOAT_ON = """(() => {
+  const all = [...document.querySelectorAll('video')].filter(v => v.videoWidth > 0);
+  const video = all.find(v => !v.paused) || all[0];
+  if (!video) return null;
+  video.setAttribute('data-float', 'video');
+  for (let e = video.parentElement; e; e = e.parentElement) e.setAttribute('data-float', 'around');
+  const style = document.createElement('style');
+  style.id = 'float-style';
+  style.textContent = 'body * { visibility: hidden !important }' +
+    '[data-float=around] { transform: none !important; filter: none !important; contain: none !important;' +
+    ' perspective: none !important; will-change: auto !important; overflow: visible !important }' +
+    'video[data-float=video] { visibility: visible !important; position: fixed !important; top: 0 !important;' +
+    ' left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important;' +
+    ' max-height: none !important; margin: 0 !important; transform: none !important;' +
+    ' object-fit: contain !important; background: #000 !important; z-index: 2147483647 !important }';
+  document.documentElement.appendChild(style);
+  return [video.videoWidth, video.videoHeight];
+})()"""
+
+private const val FLOAT_OFF = """(() => {
+  document.getElementById('float-style')?.remove();
+  document.querySelectorAll('[data-float]').forEach(e => e.removeAttribute('data-float'));
+})()"""
 // Google's own favicon is tiny and blurs when scaled up; this is its 128px transparent "G"
 private const val GOOGLE_HOST = "www.google.com"
 private const val GOOGLE_ICON = "https://www.google.com/images/branding/googleg/1x/googleg_standard_color_128dp.png"
@@ -246,6 +273,46 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     var full by mutableStateOf<android.view.View?>(null)   // a video shown on the whole screen
         private set
     private var fullDone: WebChromeClient.CustomViewCallback? = null
+    var floating by mutableStateOf(false)      // the video is in a small floating window
+        private set
+
+    init {
+        val activity = context as? androidx.activity.ComponentActivity
+        activity?.addOnPictureInPictureModeChangedListener { info ->
+            if (!info.isInPictureInPictureMode && floating) {
+                floating = false
+                page.web.evaluateJavascript(FLOAT_OFF, null)
+                // still stopped means the window was closed, not opened back up
+                if (activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) {
+                    page.web.evaluateJavascript("document.querySelectorAll('video').forEach(v => v.pause())", null)
+                    pause()
+                }
+            }
+        }
+    }
+
+    /** Shows only the page's video, in a window that stays over other apps. */
+    fun floatVideo() {
+        val activity = context as? android.app.Activity ?: return
+        val web = page.web
+        web.evaluateJavascript(FLOAT_ON) { size ->
+            val (w, h) = Regex("\\d+").findAll(size).map { it.value.toInt() }.toList()
+                .takeIf { it.size == 2 } ?: return@evaluateJavascript
+            floating = true
+            val shown = runCatching {
+                // Android refuses windows narrower or wider than about 1:2.39
+                val ratio = if (w > h * 2.35f) android.util.Rational(235, 100)
+                    else if (h > w * 2.35f) android.util.Rational(100, 235) else android.util.Rational(w, h)
+                activity.enterPictureInPictureMode(
+                    android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build())
+            }.getOrDefault(false)
+            if (!shown) {
+                floating = false
+                web.evaluateJavascript(FLOAT_OFF, null)
+                android.widget.Toast.makeText(context, "Floating video is not available", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     var askedPage by mutableStateOf<PageFile?>(null)
     var newWindow by mutableStateOf<NewWindow?>(null)
     var jump by mutableStateOf<Jump?>(null)
@@ -719,6 +786,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         .replace(Regex("\\(Linux; [^)]*\\)"), "(X11; Linux x86_64)").replace("Version/4.0 ", "").replace("Mobile ", "")
 
     fun pause() {
+        // a floating video keeps playing
+        if (floating && (context as? android.app.Activity)?.isInPictureInPictureMode == true) return
         tabs.forEach { it.web.onPause() }
         page.web.pauseTimers()
     }
@@ -1765,10 +1834,20 @@ fun BrowserPage(
         contentAlignment = Alignment.Center
     ) { Label(sign, size = 22) }
 
+    // pages add their video late, so keep looking
+    var hasVideo by remember(tab) { mutableStateOf(false) }
+    LaunchedEffect(tab, tab.address) {
+        hasVideo = false
+        while (tab.address != HOME_PAGE) {
+            tab.web.evaluateJavascript(HAS_VIDEO) { hasVideo = it == "true" }
+            kotlinx.coroutines.delay(1500)
+        }
+    }
+
     // the start page stays as it is
     val low = atBottom && tab.address != HOME_PAGE
     val bar: @Composable () -> Unit = {
-        AnimatedVisibility((!browser.barHidden || browser.panel == "menu") &&
+        AnimatedVisibility(!browser.floating && (!browser.barHidden || browser.panel == "menu") &&
             !(browser.query != null && tab.address == HOME_PAGE),      // searching takes the whole start page
             enter = expandVertically(), exit = shrinkVertically()) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1821,6 +1900,12 @@ fun BrowserPage(
                     .clickable { field.clearText() }.semantics { contentDescription = "Clear" },
                     contentAlignment = Alignment.Center) { Label("\u2715", size = 16) }
                 }
+                if (hasVideo && !editing) Box(Modifier.padding(start = 4.dp).size(40.dp).clip(CircleShape)
+                    .clickable { browser.floatVideo() }.semantics { contentDescription = "Floating video" },
+                    contentAlignment = Alignment.Center) {
+                    Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_float),
+                        contentDescription = null, modifier = Modifier.size(24.dp))
+                }
                 Box(Modifier.padding(start = 4.dp).size(40.dp).clip(CircleShape).clickable { browser.openTabs() }
                     .semantics { contentDescription = "Tabs" },
                     contentAlignment = Alignment.Center) {
@@ -1868,7 +1953,7 @@ fun BrowserPage(
             if (tab.translation != Translation.NONE && !tab.translateHidden) TranslateBar(browser,
                 Modifier.align(Alignment.TopCenter))
             if (tab.error.isNotEmpty()) LoadError(tab.address, tab.error) { tab.web.reload() }
-            if (items.isNotEmpty() && !browser.open) Box(
+            if (items.isNotEmpty() && !browser.open && !browser.floating) Box(
                 Modifier.align(Alignment.BottomEnd).padding(bottom = if (low) 0.dp else bottom).padding(16.dp).size(60.dp).clip(CircleShape)
                     .background(CouiTheme.colorScheme.accent).clickable {
                         // a video page goes straight to its sheet, the list is only for files found on other pages
