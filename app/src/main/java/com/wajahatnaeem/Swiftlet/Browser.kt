@@ -1560,10 +1560,13 @@ fun BrowserPage(
     // short form while reading: no https://, www. or closing slash
     val shown = if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) ""
         else tab.address.removePrefix("https://").removePrefix("www.").removeSuffix("/")
-    val field = remember(tab, tab.address) { TextFieldState(shown) }
+    // one field for each tab: a page that moves on while you type must not wipe the text
+    val field = remember(tab) { TextFieldState(shown) }
     var editing by remember(field) { mutableStateOf(false) }
+    LaunchedEffect(field, shown) { if (!editing) field.setTextAndPlaceCursorAtEnd(shown) }
     LaunchedEffect(field, editing) {
-        if (editing) snapshotFlow { field.text.toString() }.collect { browser.query = it }
+        // after leaving the field query is null, and must stay so or the panel covers the page
+        if (editing) snapshotFlow { field.text.toString() }.collect { if (browser.query != null) browser.query = it }
     }
     val listed = playlist != null && tab.address.isNotEmpty() && onSite(tab.address, listOf("youtube.com")) &&
         !Uri.parse(tab.address).getQueryParameter("list").isNullOrEmpty()
