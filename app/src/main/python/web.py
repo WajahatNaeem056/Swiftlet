@@ -222,11 +222,32 @@ def choices(formats):
 AUDIO = -2          # the "quality" that means sound only
 
 
-def audio_only(formats):
-    """The best M4A sound file, or None."""
+def is_audio(quality):
+    """-2 is the best sound; -128 and the like ask for that many kbps."""
+    return quality == AUDIO or quality <= -16
+
+
+def sounds(formats):
+    """{kbps: the M4A sound file to fetch} for every audio quality on offer."""
     found = [f for f in formats if determine_protocol(f) in ("http", "https", "http_dash_segments")
              and f.get("vcodec") == "none" and f.get("ext") == "m4a" and str(f.get("acodec")).startswith("mp4a")]
-    return max(found, key=lambda f: f.get("abr") or f.get("tbr") or 0) if found else None
+    result = {}
+    # later ones win: the original language, without volume levelling, then the higher bitrate
+    for f in sorted(found, key=lambda f: (f.get("language_preference") or 0,
+                                          "drc" not in str(f.get("format_id")), f.get("abr") or f.get("tbr") or 0)):
+        rate = f.get("abr") or f.get("tbr") or 0
+        # sites report 129.5 for what is a 128 kbps file
+        kbps = next((k for k in (48, 64, 96, 128, 160, 192, 256, 320) if abs(rate - k) <= k * 0.05), round(rate))
+        result[kbps] = f
+    return result
+
+
+def audio_only(formats, quality=AUDIO):
+    """The M4A sound file of this quality (AUDIO: the best one), or None."""
+    found = sounds(formats)
+    if quality == AUDIO:
+        return found[max(found)] if found else None
+    return found.get(-quality)
 
 
 def with_sound(formats):
@@ -237,8 +258,8 @@ def with_sound(formats):
 
 
 def _pick(formats, quality):
-    if quality == AUDIO:
-        sound = audio_only(formats) or with_sound(formats)
+    if is_audio(quality):
+        sound = audio_only(formats, quality) or (with_sound(formats) if quality == AUDIO else None)
         return (sound,) if sound else None
     return choices(formats).get(quality)
 
@@ -372,7 +393,9 @@ def qualities(url):
         why = "\n".join([f"Formats: {seen}", *dict.fromkeys(log.lines)])[:900]
     sound = audio_only(info.get("formats") or [])
     # without a separate sound file the video is fetched first, so its size says nothing
-    audio = {"size": _size(sound)} if sound else {"size": 0} if with_sound(info.get("formats") or []) else None
+    rates = sounds(info.get("formats") or [])
+    audio = {"size": _size(sound), "list": [{"kbps": k, "size": _size(rates[k])}
+                                            for k in sorted(rates, reverse=True) if k]} if sound else {"size": 0} if with_sound(info.get("formats") or []) else None
     return {"title": info.get("title") or url, "thumbs": thumbs[:8], "why": why,
             "audio": audio,
             "list": [{"p": p, "size": sum(map(_size, found[p])) if all(map(_size, found[p])) else 0}
@@ -497,7 +520,7 @@ class Download:
                     break
                 info = y.extract_info(info["url"], download=False, process=False)
         info = _entry(info, self.url, item)
-        if most and self.quality != AUDIO:      # from a playlist: the best quality up to this one
+        if most and not is_audio(self.quality):      # from a playlist: the best quality up to this one
             found = choices(info.get("formats") or [])
             if found:
                 self.quality = max((p for p in found if p <= most), default=min(found))
@@ -506,8 +529,10 @@ class Download:
             picked = _pick(info.get("formats") or [], self.quality)
             if not picked:
                 raise ValueError(self._gone())
-            if self.quality != AUDIO:
+            if not is_audio(self.quality):
                 stem += f" {self.quality}p"
+            elif self.quality != AUDIO:
+                stem += f" {-self.quality}kbps"
         # Reddit keeps video and sound apart, so they are fetched separately and joined
         if not self.quality and (reddit or host == "instagram.com" or host.endswith(".instagram.com")):
             picked = instagram_hd(info.get("formats") or [], prefer_ready=not reddit)    # Reddit: always join
@@ -522,7 +547,7 @@ class Download:
                 if not picked:
                     raise ValueError(self._gone())
                 self.path, self.files, self.expected = "", {}, 0
-        if self.quality == AUDIO and picked[0].get("vcodec") != "none":
+        if is_audio(self.quality) and picked[0].get("vcodec") != "none":
             return self._run_extract(dict(info), picked, stem)
         if picked and len(picked) == 2:
             self._run_pair(dict(info), picked, stem)
@@ -552,7 +577,8 @@ class Download:
         return final
 
     def _gone(self):
-        what = "Audio only" if self.quality == AUDIO else f"{self.quality}p"
+        what = ("Audio only" if self.quality == AUDIO else f"{-self.quality} kbps audio" if is_audio(self.quality)
+                else f"{self.quality}p")
         return f"{what} is no longer offered. Tap Download to choose again."
 
     def _drop_parts(self):

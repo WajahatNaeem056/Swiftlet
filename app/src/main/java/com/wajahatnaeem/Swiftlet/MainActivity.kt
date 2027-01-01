@@ -1179,6 +1179,14 @@ open class MainActivity : ComponentActivity() {
                 }
             }
         }
+        val sounds = video.optJSONObject("audio")?.optJSONArray("list")
+        val rates = (0 until (sounds?.length() ?: 0)).map { sounds!!.getJSONObject(it) }
+        var rate by remember(video) { mutableStateOf(0) }
+        var audioOpen by remember { mutableStateOf(false) }
+        fun audioLabel(i: Int): String {
+            val size = rates[i].optLong("size")
+            return "${rates[i].getInt("kbps")} kbps" + if (size > 0) " · ${mb(size)}" else ""
+        }
         Group {
             thumb?.let {
                 Image(it, null, Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentScale = ContentScale.Crop)
@@ -1200,15 +1208,35 @@ open class MainActivity : ComponentActivity() {
                             )
                         }
                     }
-                ) { Title("Quality") }
+                ) { Title("Video quality") }
+            }
+            // best first, so the first one is the default
+            if (rates.isNotEmpty()) {
+                Divider()
+                Item(
+                    onClick = { audioOpen = true },
+                    trailing = {
+                        Box {
+                            Summary(audioLabel(rate))
+                            Menu(
+                                expanded = audioOpen, onDismissRequest = { audioOpen = false },
+                                items = rates.indices.map { CouiMenuItem(value = it, text = audioLabel(it)) },
+                                onItemClick = { audioOpen = false; rate = it.value },
+                                style = CouiMenuDefaults.style().copy(itemShape = CouiCapsuleShape)
+                            )
+                        }
+                    }
+                ) { Title("Audio quality") }
             }
         }
         Spacer(Modifier.height(16.dp))
         Action(if (picked > 0) "Download ${label(picked)}" else "Download", enabled = enabled) { onDownload(picked) }
         video.optJSONObject("audio")?.let {
             val size = it.optLong("size")
-            // -2 is sound only
-            Action(if (size > 0) "Audio only · ${mb(size)}" else "Audio only", enabled = enabled) { onDownload(-2) }
+            // -2 is the best sound; a lower quality is asked for as minus its kbps
+            val text = if (rates.isNotEmpty()) "Audio only · ${audioLabel(rate)}"
+                else if (size > 0) "Audio only · ${mb(size)}" else "Audio only"
+            Action(text, enabled = enabled) { onDownload(if (rate == 0) -2 else -rates[rate].getInt("kbps")) }
         }
         video.optString("why").let { if (it.isNotEmpty()) Note(it) }
     }
