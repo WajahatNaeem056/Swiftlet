@@ -1384,13 +1384,6 @@ private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
         .distinctBy { it.second }.take(if (typed.isEmpty()) 0 else 5)
     val faint = CouiTheme.contentColor.copy(alpha = 0.6f)
     var wiping by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label("History", Modifier.weight(1f), size = 18)
-        if (browser.searches.isNotEmpty()) Box(Modifier.size(44.dp).clip(CircleShape).clickable { wiping = true },
-            contentAlignment = Alignment.Center) {
-            Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_trash), contentDescription = "Clear searches", tint = faint)
-        }
-    }
     @Composable
     fun Line(title: String, under: String, tap: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = tap)
         .padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -1406,15 +1399,6 @@ private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
         Column(Modifier.weight(1f)) {
             Label(title)
             if (under.isNotEmpty()) Label(under, size = 13, color = faint)
-        }
-    }
-    if (typed.isEmpty()) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        browser.searches.forEach { word ->
-            Box(Modifier.clip(CouiCapsuleShape).background(CouiTheme.contentColor.copy(alpha = 0.1f))
-                .clickable { open(word) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Label(if (word.length > 22) word.take(22) + "\u2026" else word, size = 13)
-            }
         }
     }
     @Composable
@@ -1456,6 +1440,22 @@ private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
         BasicText(revealed ?: "Link that you copied", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = CouiTheme.contentColor, fontSize = 15.sp))
         Act(R.drawable.ic_eye, "Show") { revealed = if (revealed == null) copied() else null }
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label("Recent searches", Modifier.weight(1f), size = 18)
+        if (browser.searches.isNotEmpty()) Box(Modifier.size(44.dp).clip(CircleShape).clickable { wiping = true },
+            contentAlignment = Alignment.Center) {
+            Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_trash), contentDescription = "Clear searches", tint = faint)
+        }
+    }
+    if (typed.isEmpty()) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        browser.searches.forEach { word ->
+            Box(Modifier.clip(CouiCapsuleShape).background(CouiTheme.contentColor.copy(alpha = 0.1f))
+                .clickable { open(word) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Label(if (word.length > 22) word.take(22) + "\u2026" else word, size = 13)
+            }
+        }
     }
     if (typed.isNotEmpty()) Line("Search \u201C$typed\u201D", "") { open(typed) }
     found.forEach { (title, url) -> Line(title.ifEmpty { url }, Uri.parse(url).host ?: url) { open(url) } }
