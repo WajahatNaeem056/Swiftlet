@@ -283,7 +283,9 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 floating = false
                 page.web.evaluateJavascript(FLOAT_OFF, null)
                 // still stopped means the window was closed, not opened back up
-                if (activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) {
+                if (activity.lifecycle.currentState != androidx.lifecycle.Lifecycle.State.CREATED) stopBehind()
+                else if (behind == null) {
+                    // a private tab leaves nothing running
                     page.web.evaluateJavascript("document.querySelectorAll('video').forEach(v => v.pause())", null)
                     pause()
                 }
@@ -306,6 +308,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 activity.enterPictureInPictureMode(
                     android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build())
             }.getOrDefault(false)
+            if (shown && !incognito) playBehind(web)
             if (!shown) {
                 floating = false
                 web.evaluateJavascript(FLOAT_OFF, null)
@@ -405,7 +408,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun create(url: String): Page {
-        val web = WebView(context)
+        val web: WebView = PlayerWebView(context)
         val tab = Page(web, url)
         web.settings.javaScriptEnabled = scripts
         web.settings.textZoom = zoom
@@ -776,6 +779,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     /** Frees every WebView when the activity is destroyed. The saved tabs stay. */
     fun destroy() {
+        stopBehind()
         login?.handler?.cancel()
         login = null
         leaveFullScreen()
@@ -785,7 +789,28 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     private fun desktopAgent() = WebSettings.getDefaultUserAgent(context)
         .replace(Regex("\\(Linux; [^)]*\\)"), "(X11; Linux x86_64)").replace("Version/4.0 ", "").replace("Mobile ", "")
 
+    private var behind: WebView? = null        // the page that plays on without the screen
+
+    private fun playBehind(web: WebView) {
+        behind = web
+        (web as? PlayerWebView)?.stayVisible = true
+        PlaybackService.control = { play ->
+            web.evaluateJavascript(if (play) "document.querySelector('video')?.play()"
+                else "document.querySelectorAll('video').forEach(v => v.pause())", null)
+        }
+        PlaybackService.start(context, web.title.orEmpty())
+    }
+
+    private fun stopBehind() {
+        val web = behind ?: return
+        behind = null
+        (web as? PlayerWebView)?.stayVisible = false
+        PlaybackService.control = null
+        PlaybackService.stop(context)
+    }
+
     fun pause() {
+        if (behind != null) return
         // a floating video keeps playing
         if (floating && (context as? android.app.Activity)?.isInPictureInPictureMode == true) return
         tabs.forEach { it.web.onPause() }
@@ -793,6 +818,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     }
 
     fun resume() {
+        stopBehind()
         page.web.resumeTimers()
         tabs.forEach { it.web.onResume() }
     }
