@@ -1408,7 +1408,7 @@ private fun HomePage(browser: Browser) {
 /** Copied text, then history and bookmarks that match what is being typed. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun Suggestions(browser: Browser) {
+private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
     val typed = browser.query?.trim() ?: return
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -1453,14 +1453,45 @@ private fun Suggestions(browser: Browser) {
             }
         }
     }
-    val here = browser.page.address
-    if (typed.isEmpty() && here.startsWith("http")) Line("Copy link", Uri.parse(here).host ?: here) {
-        clipboard.setPrimaryClip(ClipData.newPlainText("link", here))
-        focus.clearFocus()
+    @Composable
+    fun Act(icon: Int, name: String, tap: () -> Unit) = Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = tap),
+        contentAlignment = Alignment.Center) {
+        Icon(imageVector = ImageVector.vectorResource(icon), contentDescription = name, tint = faint)
     }
-    // read only when tapped, so that Android does not report a paste on every focus
-    if (typed.isEmpty() && clipboard.hasPrimaryClip()) Line("Open copied text", "") {
-        clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { open(it) }
+    val card = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp))
+        .background(CouiPageDefaults.themeColors().card)
+    val here = browser.page.address
+    if (typed.isEmpty() && here.startsWith("http")) {
+        val host = Uri.parse(here).host.orEmpty()
+        Row(card.clickable { open(here) }.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            browser.iconOf(host)?.let {
+                androidx.compose.foundation.Image(it, null, Modifier.padding(end = 12.dp).size(24.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                BasicText(browser.page.web.title?.ifEmpty { null } ?: host, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = CouiTheme.contentColor, fontSize = 15.sp))
+                BasicText(here, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = faint, fontSize = 12.sp))
+            }
+            Act(R.drawable.ic_menu_share, "Share") {
+                context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, here), "Share link"))
+            }
+            Act(R.drawable.ic_copy, "Copy") {
+                clipboard.setPrimaryClip(ClipData.newPlainText("link", here))
+                Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+            }
+            Act(R.drawable.ic_edit, "Edit") { edit(here) }
+        }
+    }
+    // the clipboard is read only when asked for, so that Android does not report a paste on every focus
+    var revealed by remember { mutableStateOf<String?>(null) }
+    fun copied() = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+    if (typed.isEmpty() && clipboard.hasPrimaryClip()) Row(card.clickable { copied()?.let { open(it) } }
+        .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicText(revealed ?: "Link that you copied", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = CouiTheme.contentColor, fontSize = 15.sp))
+        Act(R.drawable.ic_eye, "Show") { revealed = if (revealed == null) copied() else null }
     }
     if (typed.isNotEmpty()) Line("Search \u201C$typed\u201D", "") { open(typed) }
     found.forEach { (title, url) -> Line(title.ifEmpty { url }, Uri.parse(url).host ?: url) { open(url) } }
@@ -1526,15 +1557,13 @@ fun BrowserPage(
     val surface = CouiPageDefaults.themeColors().card
     val light = CouiTheme.contentColor.luminance() < 0.5f
     val tab = browser.page
-    val shown = if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) "" else tab.address
+    // short form while reading: no https://, www. or closing slash
+    val shown = if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) ""
+        else tab.address.removePrefix("https://").removePrefix("www.").removeSuffix("/")
     val field = remember(tab, tab.address) { TextFieldState(shown) }
     var editing by remember(field) { mutableStateOf(false) }
-    // the address is selected on focus: typing replaces it, and it can be copied
     LaunchedEffect(field, editing) {
-        if (!editing) return@LaunchedEffect
-        kotlinx.coroutines.delay(50)    // after the tap has placed the cursor
-        field.edit { selection = TextRange(0, length) }
-        snapshotFlow { field.text.toString() }.collect { browser.query = if (it == shown) "" else it }
+        if (editing) snapshotFlow { field.text.toString() }.collect { browser.query = it }
     }
     val listed = playlist != null && tab.address.isNotEmpty() && onSite(tab.address, listOf("youtube.com")) &&
         !Uri.parse(tab.address).getQueryParameter("list").isNullOrEmpty()
@@ -1733,7 +1762,7 @@ fun BrowserPage(
                     modifier = Modifier.weight(1f).height(40.dp).clip(CouiCapsuleShape)
                         .onFocusChanged {
                             editing = it.isFocused
-                            if (it.isFocused) browser.query = ""
+                            if (it.isFocused) { field.clearText(); browser.query = "" }
                             else if (browser.query != null) {
                                 browser.query = null
                                 field.setTextAndPlaceCursorAtEnd(shown)
@@ -1743,7 +1772,23 @@ fun BrowserPage(
                         .background(if (tab.color == null) surface else CouiTheme.contentColor.copy(alpha = 0.1f)),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     textStyle = TextStyle(fontSize = 15.sp),
-                    placeholder = if (browser.incognito) "Private: search or type address" else "Search or type address",
+                    placeholder = if (browser.incognito) "Private: search or type address"
+                        else "Search ${browser.engine} or type URL",
+                    // the search engine while typing, the site's permissions while reading
+                    leading = {
+                        if (editing) {
+                            val from = ENGINES.getValue(browser.engine)
+                            val logo = browser.iconOf(Uri.parse(from).host ?: "")
+                            LaunchedEffect(from) { browser.fetchIcon(from) }
+                            if (logo != null) androidx.compose.foundation.Image(
+                                remember(logo) { if (browser.engine.contains("google", true)) noWhite(logo) else logo },
+                                null, Modifier.padding(end = 8.dp).size(18.dp))
+                            else Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_search),
+                                contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+                        } else Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_site),
+                            contentDescription = "Site permissions",
+                            modifier = Modifier.padding(end = 8.dp).size(18.dp).clickable { browser.panel = "permissions" })
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     onKeyboardAction = { val to = field.text.toString(); focus.clearFocus(); browser.go(to) }
                 )
@@ -1788,7 +1833,9 @@ fun BrowserPage(
             }
             if (tab.address == HOME_PAGE) HomePage(browser)
             else if (browser.query != null) Column(Modifier.fillMaxSize().background(CouiTheme.colorScheme.background)
-                .verticalScroll(rememberScrollState()).padding(12.dp)) { Suggestions(browser) }
+                .verticalScroll(rememberScrollState()).padding(12.dp)) {
+                Suggestions(browser) { field.setTextAndPlaceCursorAtEnd(it) }
+            }
             if (tab.translation != Translation.NONE && !tab.translateHidden) TranslateBar(browser,
                 Modifier.align(Alignment.TopCenter))
             if (tab.error.isNotEmpty()) LoadError(tab.address, tab.error) { tab.web.reload() }
