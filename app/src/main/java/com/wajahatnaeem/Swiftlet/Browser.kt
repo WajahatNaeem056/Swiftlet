@@ -172,6 +172,27 @@ internal const val HOME_PAGE = "https://swiftlet.invalid/"
 
 private const val HAS_VIDEO = "[...document.querySelectorAll('video')].some(v => v.videoWidth > 0)"
 
+// YouTube stops or blocks its video when it thinks it is hidden or has become a small window.
+// Method follows brave-core's youtube_script_injector (MPL-2.0).
+private const val YOUTUBE_AWAKE = """(() => {
+  if (!/(^|[.])youtube[.]com/.test(location.hostname)) return;
+  if (!window.__swAwake) {
+    window.__swAwake = true;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    window.addEventListener('visibilitychange', e => e.stopImmediatePropagation(), true);
+  }
+  const unblock = () => {
+    const c = window.ytcfg?.get('WEB_PLAYER_CONTEXT_CONFIGS')?.WEB_PLAYER_CONTEXT_CONFIG_ID_MWEB_WATCH;
+    if (typeof c?.serializedExperimentFlags !== 'string') return;
+    c.serializedExperimentFlags = c.serializedExperimentFlags.replace(
+      /(html5_picture_in_picture_(?:blocking_(?:ontimeupdate|onresize|document_fullscreen|standard_api)|logging_onresize))=true/g,
+      (all, name) => name + '=false');
+  };
+  unblock();
+  document.addEventListener('load', unblock, true);
+})()"""
+
 /** Fills the page with the playing video and returns its width and height, or null. */
 private const val FLOAT_ON = """(() => {
   const all = [...document.querySelectorAll('video')].filter(v => v.videoWidth > 0);
@@ -189,6 +210,25 @@ private const val FLOAT_ON = """(() => {
     ' max-height: none !important; margin: 0 !important; transform: none !important;' +
     ' object-fit: contain !important; background: #000 !important; z-index: 2147483647 !important }';
   document.documentElement.appendChild(style);
+  // A pause in the first seconds of the floating window is not the person's: play again.
+  window.__swKeep = !video.paused;
+  window.__swUntil = Date.now() + 5000;
+  if (!video.__swWatched) {
+    video.__swWatched = true;
+    const log = m => console.log('SWPIP ' + m + ' t=' + video.currentTime.toFixed(1) +
+      ' size=' + innerWidth + 'x' + innerHeight);
+    const pause = video.pause;
+    video.pause = function () {
+      log('pause() by script: ' + new Error().stack);
+      return pause.apply(this, arguments);
+    };
+    video.addEventListener('play', () => log('play'));
+    video.addEventListener('pause', () => {
+      log('paused keep=' + window.__swKeep);
+      if (window.__swKeep && Date.now() < window.__swUntil && !video.ended)
+        setTimeout(() => window.__swKeep && video.play(), 300);
+    });
+  }
   return [video.videoWidth, video.videoHeight];
 })()"""
 
@@ -286,7 +326,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 if (activity.lifecycle.currentState != androidx.lifecycle.Lifecycle.State.CREATED) stopBehind()
                 else if (behind == null) {
                     // a private tab leaves nothing running
-                    page.web.evaluateJavascript("document.querySelectorAll('video').forEach(v => v.pause())", null)
+                    page.web.evaluateJavascript("window.__swKeep = false; document.querySelectorAll('video').forEach(v => v.pause())", null)
                     pause()
                 }
             }
@@ -297,6 +337,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     fun floatVideo() {
         val activity = context as? android.app.Activity ?: return
         val web = page.web
+        web.evaluateJavascript(YOUTUBE_AWAKE, null)
         web.evaluateJavascript(FLOAT_ON) { size ->
             val (w, h) = Regex("\\d+").findAll(size).map { it.value.toInt() }.toList()
                 .takeIf { it.size == 2 } ?: return@evaluateJavascript
@@ -497,6 +538,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                view.evaluateJavascript(YOUTUBE_AWAKE, null)
                 tab.error = ""
                 tab.translator.reset()
                 tab.translateHidden = false
@@ -519,6 +561,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             override fun onPageCommitVisible(view: WebView, url: String) = readColor(tab, view)
 
             override fun onPageFinished(view: WebView, url: String) {
+                view.evaluateJavascript(YOUTUBE_AWAKE, null)
                 readColor(tab, view)
                 if (!url.startsWith("http") || url == HOME_PAGE) return
                 view.evaluateJavascript("document.documentElement.lang") { answer ->
@@ -568,6 +611,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             }
             // kept in memory for the Console page only, not written to the system log
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                // temporary, for the floating video bug
+                if (!incognito && message.message().startsWith("SWPIP")) android.util.Log.d("SwPip", message.message())
                 tab.console.add("${message.messageLevel()} ${message.sourceId().substringAfterLast('/')}:" +
                     "${message.lineNumber()}  ${message.message().take(500)}")
                 while (tab.console.size > 200) tab.console.removeAt(0)
@@ -796,7 +841,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         (web as? PlayerWebView)?.stayVisible = true
         PlaybackService.control = { play ->
             web.evaluateJavascript(if (play) "document.querySelector('video')?.play()"
-                else "document.querySelectorAll('video').forEach(v => v.pause())", null)
+                else "window.__swKeep = false; document.querySelectorAll('video').forEach(v => v.pause())", null)
         }
         PlaybackService.start(context, web.title.orEmpty())
     }
