@@ -1236,7 +1236,7 @@ open class MainActivity : ComponentActivity() {
             // -2 is the best sound; a lower quality is asked for as minus its kbps
             val text = if (rates.isNotEmpty()) "Audio only · ${audioLabel(rate)}"
                 else if (size > 0) "Audio only · ${mb(size)}" else "Audio only"
-            Action(text, enabled = enabled) { onDownload(if (rate == 0) -2 else -rates[rate].getInt("kbps")) }
+            Action(text, enabled = enabled, primary = false) { onDownload(if (rate == 0) -2 else -rates[rate].getInt("kbps")) }
         }
         video.optString("why").let { if (it.isNotEmpty()) Note(it) }
     }

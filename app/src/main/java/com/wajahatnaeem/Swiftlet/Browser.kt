@@ -1,5 +1,7 @@
 package com.wajahatnaeem.Swiftlet
 
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.button.CouiButtonDefaults
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1550,10 +1552,12 @@ fun BrowserPage(
             onDismissRequest = { either = null },
             title = "Download",
             message = "This video is part of a playlist.",
-            neutralAction = CouiDialogAction("This video", { either = null; browser.share(url); youtube(url) }),
+            neutralAction = CouiDialogAction("This video", { either = null; browser.share(url); youtube(url) },
+                colors = CouiButtonDefaults.secondaryColors().copy(content = CouiTheme.contentColor)),
             confirmAction = CouiDialogAction("Whole playlist", { either = null; playlist?.invoke(url) },
-                style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { either = null })
+                colors = CouiButtonDefaults.secondaryColors().copy(content = CouiTheme.contentColor)),
+            dismissAction = CouiDialogAction("Cancel", { either = null },
+                colors = CouiButtonDefaults.secondaryColors().copy(content = CouiDialogDefaults.colors(CouiTheme.isDark).destructive))
         )
     }
     val items = listOfNotNull(page) + tab.found
