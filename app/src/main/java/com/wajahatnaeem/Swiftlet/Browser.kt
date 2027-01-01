@@ -284,7 +284,6 @@ class Page(val web: WebView, var pending: String?) {
     var progress by mutableIntStateOf(100)
     var error by mutableStateOf("")                    // why the page did not load
     val found = mutableStateListOf<String>()
-    val console = mutableStateListOf<String>()       // messages from the page's scripts
     var matches by mutableStateOf("")                 // find in page: "2/5"
     var shot by mutableStateOf<ImageBitmap?>(null)     // picture for the tab grid
     var icon by mutableStateOf<ImageBitmap?>(null)
@@ -575,7 +574,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 tab.translator.reset()
                 tab.translateHidden = false
                 tab.found.clear()
-                tab.console.clear()
                 barHidden = false
                 tab.blocked = 0
                 tab.address = url
@@ -641,13 +639,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 tab.icon = icon?.asImageBitmap()
                 if (icon != null) keepIcon(hostOf(view.url.orEmpty()), icon)
             }
-            // kept in memory for the Console page only, not written to the system log
-            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                tab.console.add("${message.messageLevel()} ${message.sourceId().substringAfterLast('/')}:" +
-                    "${message.lineNumber()}  ${message.message().take(500)}")
-                while (tab.console.size > 200) tab.console.removeAt(0)
-                return true
-            }
+            // pages' script messages are kept out of the system log
+            override fun onConsoleMessage(message: ConsoleMessage) = true
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean,
                                         resultMsg: android.os.Message) =
                 isUserGesture && openWindow(tab, resultMsg)
@@ -1303,30 +1296,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         permissionChange++
     }
 
-    fun printPage() {
-        val title = page.title.ifEmpty { "Page" }
-        runCatching {
-            context.getSystemService(android.print.PrintManager::class.java)
-                .print(title, page.web.createPrintDocumentAdapter(title), null)
-        }.onFailure { Toast.makeText(context, "This page cannot be printed", Toast.LENGTH_SHORT).show() }
-    }
-
-    /** The page as one .mht file in Download/Swiftlet. */
-    fun savePage() {
-        if (!page.address.startsWith("http") || page.address == HOME_PAGE) return
-        val folder = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Swiftlet")
-        folder.mkdirs()
-        val name = page.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").trim().trimStart('.').take(60).ifEmpty { "page" }
-        var file = java.io.File(folder, "$name.mht")
-        var n = 1
-        while (file.exists()) file = java.io.File(folder, "$name (${n++}).mht")
-        page.web.saveWebArchive(file.path, false) { saved ->
-            if (saved != null) android.media.MediaScannerConnection.scanFile(context.applicationContext, arrayOf(saved), null, null)
-            Toast.makeText(context, if (saved != null) "Saved to Download/Swiftlet" else "The page could not be saved",
-                Toast.LENGTH_SHORT).show()
-        }
-    }
-
     fun useEngine(name: String) {
         engine = name
         prefs.edit().putString("engine", engine).apply()
@@ -1946,7 +1915,7 @@ fun BrowserPage(
                 else (context as? android.app.Activity)?.moveTaskToBack(true)
         }
     }
-    if (browser.panel in listOf("history", "filters", "bookmarks", "permissions", "console", "settings")) {
+    if (browser.panel in listOf("history", "filters", "bookmarks", "permissions", "settings")) {
         Panel(browser, modifier.padding(bottom = 8.dp), atBottom, moveBar)
         return
     }
@@ -2421,6 +2390,7 @@ private fun BrowserMenu(browser: Browser, files: Boolean, app: ((Int) -> Unit)? 
             menuItem("desktop", "Desktop site", R.drawable.ic_menu_desktop, divider = true, checked = browser.desktop),
             CouiMenuItem(value = "engine", text = "Search engine",
                 icon = ImageVector.vectorResource(R.drawable.ic_menu_search), children = engines),
+            menuItem("find", "Find in page", R.drawable.ic_menu_search, enabled = browser.page.address != HOME_PAGE),
             menuItem("translate", "Translate page", R.drawable.ic_menu_site),
             CouiMenuItem(value = "textsize", text = "Text size", icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
                 children = listOf(75, 100, 125, 150, 175).map {
@@ -2440,6 +2410,7 @@ private fun BrowserMenu(browser: Browser, files: Boolean, app: ((Int) -> Unit)? 
                         "app:0", "app:1" -> app?.invoke(it.value.substringAfter(':').toInt())
                         "mark" -> browser.toggleMark()
                         "reopen" -> browser.reopen()
+                        "find" -> browser.openFind()
                         "private" -> context.startActivity(Intent(context, PrivateActivity::class.java))
                         "home" -> browser.setHomePage(browser.page.address)
                         "homereset" -> browser.setHomePage("")
@@ -2546,17 +2517,10 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
                         }
                     ) { Label("Pause recent searches") }
                 }
-                Rows("This page", listOfNotNull<Pair<String, () -> Unit>>(
+                val here = listOfNotNull<Pair<String, () -> Unit>>(
                     if (browser.page.web.canGoForward()) "Forward" to { onPage { browser.forward() } } else null,
-                    "Find in page" to { onPage { browser.openFind() } },
-                    "Share page" to {
-                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
-                            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, browser.page.address), null))
-                    },
-                    "Save page" to { onPage { browser.savePage() } },
-                    "Print" to { onPage { browser.printPage() } },
-                    if (browser.page.found.isNotEmpty()) "Downloads on this page" to { onPage { browser.open = true } } else null,
-                    "Console" to { browser.panel = "console" }))
+                    if (browser.page.found.isNotEmpty()) "Downloads on this page" to { onPage { browser.open = true } } else null)
+                if (here.isNotEmpty()) Rows("This page", here)
                 if (!browser.incognito) Rows("Library", listOf("Bookmarks" to { browser.panel = "bookmarks" }))
                 Group(title = "Privacy") {
                     listOf(Triple("ads", "Ad blocker", browser.blockAds), Triple("popups", "Pop-up blocker", browser.popups),
@@ -2609,19 +2573,6 @@ private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveB
                             }
                         ) { Label(origin as String) }
                     }
-                }
-            } else if (browser.panel == "console") {
-                val lines = browser.page.console
-                if (lines.isEmpty()) Label("No messages", Modifier.padding(32.dp), color = faint)
-                else {
-                    Group {
-                        Item(onClick = {
-                            context.getSystemService(ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText("console", lines.joinToString("\n")))
-                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                        }) { Label("Copy all", color = accent) }
-                    }
-                    Group { lines.forEach { Label(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), size = 12, lines = 8) } }
                 }
             } else if (browser.panel == "bookmarks") {
                 PanelSearch(query, { query = it }, "Search bookmarks")
