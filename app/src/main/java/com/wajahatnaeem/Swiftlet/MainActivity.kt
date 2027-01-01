@@ -1327,6 +1327,11 @@ open class MainActivity : ComponentActivity() {
         openUrl = webLink(intent)
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        browser?.floatFullScreen()
+    }
+
     override fun onPause() {
         browser?.pause()
         super.onPause()

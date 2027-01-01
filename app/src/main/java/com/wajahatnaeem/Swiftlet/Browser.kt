@@ -215,16 +215,7 @@ private const val FLOAT_ON = """(() => {
   window.__swUntil = Date.now() + 5000;
   if (!video.__swWatched) {
     video.__swWatched = true;
-    const log = m => console.log('SWPIP ' + m + ' t=' + video.currentTime.toFixed(1) +
-      ' size=' + innerWidth + 'x' + innerHeight);
-    const pause = video.pause;
-    video.pause = function () {
-      log('pause() by script: ' + new Error().stack);
-      return pause.apply(this, arguments);
-    };
-    video.addEventListener('play', () => log('play'));
     video.addEventListener('pause', () => {
-      log('paused keep=' + window.__swKeep);
       if (window.__swKeep && Date.now() < window.__swUntil && !video.ended)
         setTimeout(() => window.__swKeep && video.play(), 300);
     });
@@ -331,6 +322,22 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 }
             }
         }
+    }
+
+    /** Home from a full screen video: it goes on in the floating window. */
+    fun floatFullScreen() {
+        val activity = context as? android.app.Activity ?: return
+        if (full == null || floating) return
+        // asked at once: Android no longer allows it after the app has left
+        val tall = activity.requestedOrientation == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        val ratio = if (tall) android.util.Rational(9, 16) else android.util.Rational(16, 9)
+        floating = true
+        val shown = runCatching {
+            activity.enterPictureInPictureMode(
+                android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build())
+        }.getOrDefault(false)
+        if (!shown) floating = false
+        else if (!incognito) playBehind(page.web)
     }
 
     /** Shows only the page's video, in a window that stays over other apps. */
@@ -611,8 +618,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             }
             // kept in memory for the Console page only, not written to the system log
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                // temporary, for the floating video bug
-                if (!incognito && message.message().startsWith("SWPIP")) android.util.Log.d("SwPip", message.message())
                 tab.console.add("${message.messageLevel()} ${message.sourceId().substringAfterLast('/')}:" +
                     "${message.lineNumber()}  ${message.message().take(500)}")
                 while (tab.console.size > 200) tab.console.removeAt(0)
