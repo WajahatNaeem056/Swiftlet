@@ -114,7 +114,7 @@ Options for `get`: `--sha256 HASH` to compare with a known hash, `--no-verify` t
     # place your keystore at app/debug.keystore
     # for direct and Drive links, place aria2c at app/src/main/jniLibs/arm64-v8a/libaria2c.so
     # for YouTube, place a QuickJS build at app/src/main/jniLibs/arm64-v8a/libqjs.so (see .github/workflows/build.yml)
-    gradle assembleRelease
+    gradle assembleGithubRelease   # Play: gradle bundlePlayRelease
 
 ## Project layout
 

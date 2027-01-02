@@ -32,6 +32,9 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
+const val PRIVACY_UPDATES = "Update checks and update downloads use GitHub. "
+const val PRIVACY_INSTALL = "Install packages is for app updates and APK files you open. "
+
 private const val RELEASES = "https://github.com/WajahatNaeem056/Swiftlet/releases"
 
 /** The newest release version if it is newer than [current], else null. Uses the redirect, so no API rate limit. */

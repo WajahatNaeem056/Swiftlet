@@ -28,5 +28,5 @@ jobs:
             echo "::error::v$VERSION is already released. Bump versionName and versionCode first."
             exit 1
           fi
-          cp app-release.apk "Swiftlet-v$VERSION.apk"
+          cp app-github-release.apk "Swiftlet-v$VERSION.apk"
           gh release create "v$VERSION" "Swiftlet-v$VERSION.apk" --target "$GITHUB_SHA" --title "Swiftlet v$VERSION" --notes ""

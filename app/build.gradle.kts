@@ -31,6 +31,11 @@ android {
             enableV3Signing = true
         }
     }
+    flavorDimensions += "store"
+    productFlavors {
+        create("github") { dimension = "store" }
+        create("play") { dimension = "store" }
+    }
     buildTypes {
         getByName("release") {
             isMinifyEnabled = true

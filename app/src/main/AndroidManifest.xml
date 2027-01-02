@@ -20,17 +20,6 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
-    <!-- lets a downloaded APK be opened in the installer -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-
-    <!-- lets the updater find the system package installer -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
-        </intent>
-    </queries>
-
     <!-- allowBackup=false keeps the Telegram session out of cloud/adb backups -->
     <application
         android:name=".App"
