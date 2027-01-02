@@ -1405,6 +1405,8 @@ open class MainActivity : ComponentActivity() {
                     trailing = { Switch(checked = check, onCheckedChange = { check = it }) }
                 ) { Title("Verify file") }
             }
+            Spacer(Modifier.height(12.dp))
+            Action("Log out", primary = false) { items.clear(); step = 0 }
             Group(title = "Single message") {
                 Item(summary = { Summary("https://t.me/example_channel/1") }) { Title("Sample link") }
             }
@@ -1425,8 +1427,6 @@ open class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Spacer(Modifier.height(24.dp))
-            Action("Log out", primary = false) { items.clear(); step = 0 }
         }
         Action("Exit demo", primary = false, onClick = exit)
     }
