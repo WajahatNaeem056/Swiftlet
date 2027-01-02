@@ -1211,7 +1211,7 @@ open class MainActivity : ComponentActivity() {
             }
         }
         Spacer(Modifier.height(16.dp))
-        Action(if (picked > 0) "Download ${label(picked)}" else tr(if (picked == 0 && video.has("audio")) "Video + Audio" else "Download"), enabled = enabled, primary = false) { onDownload(picked) }
+        Action(if (picked > 0) "Download ${label(picked)}" else tr(if (picked == 0 && video.has("audio")) "Download Video + Audio" else "Download"), enabled = enabled, primary = false) { onDownload(picked) }
         video.optJSONObject("audio")?.let {
             val size = it.optLong("size")
             // -2 is the best M4A sound; another quality is asked for as minus its kbps
