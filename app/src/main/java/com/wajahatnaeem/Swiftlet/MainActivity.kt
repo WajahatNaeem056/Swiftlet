@@ -1379,16 +1379,18 @@ open class MainActivity : ComponentActivity() {
             Group(title = "Account (demo)") {
                 Item(summary = { Summary("Signed in. No real account") }) { Title("Demo user") }
             }
+            Spacer(Modifier.height(12.dp))
+            Group {
+                Item(
+                    summary = { Summary("Telegram SHA-256 check") },
+                    trailing = { Switch(checked = check, onCheckedChange = { check = it }) }
+                ) { Title("Verify file") }
+            }
             Group(title = "Single message") {
                 Item(summary = { Summary("https://t.me/example_channel/1") }) { Title("Sample link") }
             }
+            Spacer(Modifier.height(16.dp))
             Action("Download") { add("sample_file.txt", 1) }
-            Group(title = "Range", footer = "Saves every file between two messages, and their text") {
-                Item(summary = { Summary("https://t.me/example_channel/1") }) { Title("From") }
-                Divider()
-                Item(summary = { Summary("https://t.me/example_channel/5") }) { Title("To") }
-            }
-            Action("Download 5 messages") { add("example_channel 1 - 5", 5) }
             if (items.isNotEmpty()) Group(title = "Downloads (sample data)") {
                 items.forEachIndexed { i, item ->
                     key(item) {
@@ -1397,12 +1399,7 @@ open class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Group(title = "Download") {
-                Item(
-                    summary = { Summary("Telegram SHA-256 check") },
-                    trailing = { Switch(checked = check, onCheckedChange = { check = it }) }
-                ) { Title("Verify file") }
-            }
+            Spacer(Modifier.height(24.dp))
             Action("Log out", primary = false) { items.clear(); step = 0 }
         }
         Action("Exit demo", primary = false, onClick = exit)
