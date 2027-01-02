@@ -1,5 +1,7 @@
 package com.wajahatnaeem.Swiftlet
 
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.button.CouiButtonDefaults
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -15,6 +17,8 @@ import androidx.compose.ui.layout.layout
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.button.Button
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import com.itos.coui.dialog.CouiSingleChoiceItem
 import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.icon.Icon
@@ -87,6 +91,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.text.TextRange
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -96,6 +104,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -141,36 +150,6 @@ private val VIDEO_PAGE = Regex(
         """|reddit\.com/(r|user)/\w+/(comments|s)/\w+|snapchat\.com/(spotlight|t|p)/[\w-]+"""
 )
 
-// a small download button on every video of a YouTube playlist; a tap comes back as a swiftlet-dl: address
-private const val PLAYLIST_BUTTONS = """(function () {
-    if (window.swiftletRows) return;
-    window.swiftletRows = true;
-    var rows = 'ytm-playlist-panel-video-renderer, ytm-playlist-video-renderer';
-    function add() {
-        document.querySelectorAll(rows).forEach(function (row) {
-            if (row.querySelector(':scope > .swiftlet-dl')) return;
-            var button = document.createElement('div');
-            button.className = 'swiftlet-dl';
-            button.textContent = '\u2193';
-            button.setAttribute('role', 'button');
-            button.setAttribute('aria-label', 'Download');
-            button.style.cssText = 'position:absolute;right:40px;top:50%;margin-top:-16px;width:32px;height:32px;' +
-                'border-radius:16px;background:#1a8cff;color:#fff;font:bold 20px/32px sans-serif;text-align:center;z-index:5';
-            button.addEventListener('click', function (event) {
-                event.preventDefault();
-                event.stopPropagation();
-                var link = row.querySelector('a[href*="watch?v="]');
-                var id = link && new URL(link.href, location.href).searchParams.get('v');
-                if (id) location.href = 'swiftlet-dl:https://m.youtube.com/watch?v=' + id;
-            }, true);
-            row.style.position = 'relative';
-            row.appendChild(button);
-        });
-    }
-    add();
-    new MutationObserver(add).observe(document.documentElement, { childList: true, subtree: true });
-})()"""
-
 internal const val PRIVATE_PREFS = "browser_private"
 
 private fun copySettings(context: Context, into: android.content.SharedPreferences) {
@@ -190,6 +169,90 @@ private val ENGINES = linkedMapOf("Google" to "https://www.google.com/search?q="
 
 /** The built-in start page. ".invalid" never resolves; the WebView gets an empty page and Compose draws over it. */
 internal const val HOME_PAGE = "https://swiftlet.invalid/"
+
+private const val HAS_VIDEO = "[...document.querySelectorAll('video')].some(v => v.videoWidth > 0)"
+
+// YouTube stops or blocks its video when it thinks it is hidden or has become a small window.
+// Method follows brave-core's youtube_script_injector (MPL-2.0).
+private const val YOUTUBE_AWAKE = """(() => {
+  if (!/(^|[.])youtube[.]com/.test(location.hostname)) return;
+  if (!window.__swAwake) {
+    window.__swAwake = true;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    window.addEventListener('visibilitychange', e => e.stopImmediatePropagation(), true);
+  }
+  const unblock = () => {
+    const c = window.ytcfg?.get('WEB_PLAYER_CONTEXT_CONFIGS')?.WEB_PLAYER_CONTEXT_CONFIG_ID_MWEB_WATCH;
+    if (typeof c?.serializedExperimentFlags !== 'string') return;
+    c.serializedExperimentFlags = c.serializedExperimentFlags.replace(
+      /(html5_picture_in_picture_(?:blocking_(?:ontimeupdate|onresize|document_fullscreen|standard_api)|logging_onresize))=true/g,
+      (all, name) => name + '=false');
+  };
+  unblock();
+  document.addEventListener('load', unblock, true);
+})()"""
+
+/** What is playing, for the media card. */
+private const val NOW_PLAYING = """(() => {
+  const all = [...document.querySelectorAll('video')];
+  const video = all.find(v => !v.paused) || all[0];
+  if (!video) return null;
+  const about = navigator.mediaSession?.metadata;
+  const player = /youtube[.]com/.test(location.hostname) ? document.getElementById('movie_player') : null;
+  const data = player?.getVideoData?.();
+  const id = new URLSearchParams(location.search).get('v');
+  const art = about?.artwork?.length ? about.artwork[about.artwork.length - 1].src
+    : id && /youtube[.]com/.test(location.hostname) ? 'https://i.ytimg.com/vi/' + encodeURIComponent(id) + '/hqdefault.jpg' : '';
+  return { title: about?.title || document.title, artist: about?.artist || data?.author || '', art: art,
+    skips: !!player?.nextVideo,
+    position: Math.round(video.currentTime * 1000),
+    duration: Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : 0,
+    playing: !video.paused };
+})()"""
+
+/** The previous video of a playlist. False when there is none, so the page goes back instead. */
+private const val PREVIOUS_IN_LIST = """(() => {
+  const player = document.getElementById('movie_player');
+  if (!(player?.getPlaylistIndex?.() > 0)) return false;
+  player.previousVideo();
+  return true;
+})()"""
+
+/** Fills the page with the playing video and returns its width and height, or null. */
+private const val FLOAT_ON = """(() => {
+  const all = [...document.querySelectorAll('video')].filter(v => v.videoWidth > 0);
+  const video = all.find(v => !v.paused) || all[0];
+  if (!video) return null;
+  video.setAttribute('data-float', 'video');
+  for (let e = video.parentElement; e; e = e.parentElement) e.setAttribute('data-float', 'around');
+  const style = document.createElement('style');
+  style.id = 'float-style';
+  style.textContent = 'body * { visibility: hidden !important }' +
+    '[data-float=around] { transform: none !important; filter: none !important; contain: none !important;' +
+    ' perspective: none !important; will-change: auto !important; overflow: visible !important }' +
+    'video[data-float=video] { visibility: visible !important; position: fixed !important; top: 0 !important;' +
+    ' left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important;' +
+    ' max-height: none !important; margin: 0 !important; transform: none !important;' +
+    ' object-fit: contain !important; background: #000 !important; z-index: 2147483647 !important }';
+  document.documentElement.appendChild(style);
+  // A pause in the first seconds of the floating window is not the person's: play again.
+  window.__swKeep = !video.paused;
+  window.__swUntil = Date.now() + 5000;
+  if (!video.__swWatched) {
+    video.__swWatched = true;
+    video.addEventListener('pause', () => {
+      if (window.__swKeep && Date.now() < window.__swUntil && !video.ended)
+        setTimeout(() => window.__swKeep && video.play(), 300);
+    });
+  }
+  return [video.videoWidth, video.videoHeight];
+})()"""
+
+private const val FLOAT_OFF = """(() => {
+  document.getElementById('float-style')?.remove();
+  document.querySelectorAll('[data-float]').forEach(e => e.removeAttribute('data-float'));
+})()"""
 // Google's own favicon is tiny and blurs when scaled up; this is its 128px transparent "G"
 private const val GOOGLE_HOST = "www.google.com"
 private const val GOOGLE_ICON = "https://www.google.com/images/branding/googleg/1x/googleg_standard_color_128dp.png"
@@ -221,7 +284,6 @@ class Page(val web: WebView, var pending: String?) {
     var progress by mutableIntStateOf(100)
     var error by mutableStateOf("")                    // why the page did not load
     val found = mutableStateListOf<String>()
-    val console = mutableStateListOf<String>()       // messages from the page's scripts
     var matches by mutableStateOf("")                 // find in page: "2/5"
     var shot by mutableStateOf<ImageBitmap?>(null)     // picture for the tab grid
     var icon by mutableStateOf<ImageBitmap?>(null)
@@ -261,29 +323,78 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     private val prefs = context.getSharedPreferences(if (incognito) PRIVATE_PREFS else "browser", Context.MODE_PRIVATE)
         .also { if (incognito) copySettings(context, it) }
     var open by mutableStateOf(false)          // the list of found files
-    var wanted by mutableStateOf<String?>(null)     // a video picked with a button inside the page
     var held by mutableStateOf("")             // link under a long press
     var heldAt by mutableStateOf(IntOffset.Zero) // where the finger went down
     var asked by mutableStateOf<Asked?>(null)  // a tapped download waiting for an answer
     var full by mutableStateOf<android.view.View?>(null)   // a video shown on the whole screen
         private set
     private var fullDone: WebChromeClient.CustomViewCallback? = null
+    var floating by mutableStateOf(false)      // the video is in a small floating window
+        private set
+
+    init {
+        val activity = context as? androidx.activity.ComponentActivity
+        activity?.addOnPictureInPictureModeChangedListener { info ->
+            if (!info.isInPictureInPictureMode && floating) {
+                floating = false
+                page.web.evaluateJavascript(FLOAT_OFF, null)
+                // still stopped means the window was closed, not opened back up: the video
+                // pauses, and the media card stays so it can be played again from there
+                if (activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) {
+                    page.web.evaluateJavascript("window.__swKeep = false; document.querySelectorAll('video').forEach(v => v.pause())", null)
+                    if (behind == null) pause()     // a private tab leaves nothing running
+                } else stopBehind()
+            }
+        }
+    }
+
+    /** Home from a full screen video: it goes on in the floating window. */
+    fun floatFullScreen() {
+        val activity = context as? android.app.Activity ?: return
+        if (full == null || floating) return
+        // asked at once: Android no longer allows it after the app has left
+        val tall = activity.requestedOrientation == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        val ratio = if (tall) android.util.Rational(9, 16) else android.util.Rational(16, 9)
+        floating = true
+        val shown = runCatching {
+            activity.enterPictureInPictureMode(
+                android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build())
+        }.getOrDefault(false)
+        if (!shown) floating = false
+        else if (!incognito) playBehind(page.web)
+    }
+
+    /** Shows only the page's video, in a window that stays over other apps. */
+    fun floatVideo() {
+        val activity = context as? android.app.Activity ?: return
+        val web = page.web
+        web.evaluateJavascript(YOUTUBE_AWAKE, null)
+        web.evaluateJavascript(FLOAT_ON) { size ->
+            val (w, h) = Regex("\\d+").findAll(size).map { it.value.toInt() }.toList()
+                .takeIf { it.size == 2 } ?: return@evaluateJavascript
+            floating = true
+            val shown = runCatching {
+                // Android refuses windows narrower or wider than about 1:2.39
+                val ratio = if (w > h * 2.35f) android.util.Rational(235, 100)
+                    else if (h > w * 2.35f) android.util.Rational(100, 235) else android.util.Rational(w, h)
+                activity.enterPictureInPictureMode(
+                    android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build())
+            }.getOrDefault(false)
+            if (shown && !incognito) playBehind(web)
+            if (!shown) {
+                floating = false
+                web.evaluateJavascript(FLOAT_OFF, null)
+                android.widget.Toast.makeText(context, tr("Floating video is not available"), android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     var askedPage by mutableStateOf<PageFile?>(null)
     var newWindow by mutableStateOf<NewWindow?>(null)
     var jump by mutableStateOf<Jump?>(null)
     private var wantsFrom: Any? = null         // the page request behind the permission dialog
     var login by mutableStateOf<Login?>(null)          // a site asking for a name and password
-    var barHidden by mutableStateOf(false)     // address and bottom bars, hidden while reading down
+    var barHidden by mutableStateOf(false)     // address and bottom bars; they stay while scrolling
         private set
-    private var barMoved = 0L
-
-    private fun hideBar(hide: Boolean) {
-        val now = System.currentTimeMillis()
-        // resizing the page scrolls it a little, so wait before switching again
-        if (hide == barHidden || now - barMoved < 400) return
-        barHidden = hide
-        barMoved = now
-    }
     var panel by mutableStateOf("")            // "", "menu", "tabs", "history", "filters" or "bookmarks"
     var ownHome by mutableStateOf(prefs.getString("home", "")!!)
         private set
@@ -317,7 +428,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         runCatching {
             pick(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(
                 android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-        }.onFailure { Toast.makeText(context, "Voice search is not available", Toast.LENGTH_SHORT).show() }
+        }.onFailure { Toast.makeText(context, tr("Voice search is not available"), Toast.LENGTH_SHORT).show() }
     }
     var wants by mutableStateOf<Wanted?>(null)  // a site asking for camera, microphone or location
     private var onPicked: ((Intent?) -> Unit)? = null
@@ -369,7 +480,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun create(url: String): Page {
-        val web = WebView(context)
+        val web: WebView = PlayerWebView(context)
         val tab = Page(web, url)
         web.settings.javaScriptEnabled = scripts
         web.settings.textZoom = zoom
@@ -384,9 +495,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         // dark pages when the phone is in dark mode, like other browsers
         if (android.os.Build.VERSION.SDK_INT >= 33) web.settings.isAlgorithmicDarkeningAllowed = true
         if (desktop) web.settings.userAgentString = desktopAgent()
-        web.setOnScrollChangeListener { _, _, y, _, old ->
-            if (y - old > 12) hideBar(true) else if (old - y > 12 || y == 0) hideBar(false)
-        }
         web.setOnTouchListener { _, e ->
             if (e.action == MotionEvent.ACTION_DOWN) heldAt = IntOffset(e.x.toInt(), e.y.toInt())
             if (e.action == MotionEvent.ACTION_UP && e.eventTime - e.downTime < 300) {
@@ -418,12 +526,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
             // links that open other apps would only show an error page
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (request.url.scheme == "swiftlet-dl") {
-                    // only a tap on a YouTube page may ask for this
-                    if (request.hasGesture() && onSite(tab.address, listOf("youtube.com")))
-                        wanted = request.url.toString().removePrefix("swiftlet-dl:")
-                    return true
-                }
                 if (hijack(view, tab, request)) return true
                 if (request.url.scheme !in listOf("http", "https")) {
                     // only a tap may leave the browser, never a page on its own
@@ -467,11 +569,11 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                view.evaluateJavascript(YOUTUBE_AWAKE, null)
                 tab.error = ""
                 tab.translator.reset()
                 tab.translateHidden = false
                 tab.found.clear()
-                tab.console.clear()
                 barHidden = false
                 tab.blocked = 0
                 tab.address = url
@@ -489,9 +591,9 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
             override fun onPageCommitVisible(view: WebView, url: String) = readColor(tab, view)
 
             override fun onPageFinished(view: WebView, url: String) {
+                view.evaluateJavascript(YOUTUBE_AWAKE, null)
                 readColor(tab, view)
                 if (!url.startsWith("http") || url == HOME_PAGE) return
-                if (onSite(url, listOf("youtube.com"))) view.evaluateJavascript(PLAYLIST_BUTTONS, null)
                 view.evaluateJavascript("document.documentElement.lang") { answer ->
                     tab.source = answer.trim('"').substringBefore('-').lowercase()
                     if (scripts && tab.source.isNotEmpty() && tab.source != language.substringBefore('-')) {
@@ -502,7 +604,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 if (blocking(tab)) view.evaluateJavascript(AdBlock.NAMES) { names ->
                     view.evaluateJavascript(AdBlock.script(url, names), null)
                 }
-                if (incognito) return
+                if (incognito || recentOff()) return
                 val visit = Visit(url, view.title ?: url, System.currentTimeMillis())
                 history.removeAll { it.url == url || it.key == visit.key }
                 history.add(0, visit)
@@ -537,13 +639,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 tab.icon = icon?.asImageBitmap()
                 if (icon != null) keepIcon(hostOf(view.url.orEmpty()), icon)
             }
-            // kept in memory for the Console page only, not written to the system log
-            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                tab.console.add("${message.messageLevel()} ${message.sourceId().substringAfterLast('/')}:" +
-                    "${message.lineNumber()}  ${message.message().take(500)}")
-                while (tab.console.size > 200) tab.console.removeAt(0)
-                return true
-            }
+            // pages' script messages are kept out of the system log
+            override fun onConsoleMessage(message: ConsoleMessage) = true
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean,
                                         resultMsg: android.os.Message) =
                 isUserGesture && openWindow(tab, resultMsg)
@@ -672,7 +769,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
         runCatching { pick(intent) }.onFailure {
             answerFiles(null)
-            Toast.makeText(context, "No app can pick files", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, tr("No app can pick files"), Toast.LENGTH_SHORT).show()
         }
         return true
     }
@@ -750,6 +847,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     /** Frees every WebView when the activity is destroyed. The saved tabs stay. */
     fun destroy() {
+        stopBehind()
         login?.handler?.cancel()
         login = null
         leaveFullScreen()
@@ -759,12 +857,61 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
     private fun desktopAgent() = WebSettings.getDefaultUserAgent(context)
         .replace(Regex("\\(Linux; [^)]*\\)"), "(X11; Linux x86_64)").replace("Version/4.0 ", "").replace("Mobile ", "")
 
+    private var behind: WebView? = null        // the page that plays on without the screen
+
+    private fun playBehind(web: WebView) {
+        behind = web
+        (web as? PlayerWebView)?.stayVisible = true
+        PlaybackService.control = { play ->
+            web.evaluateJavascript(if (play) "document.querySelector('video')?.play()"
+                else "window.__swKeep = false; document.querySelectorAll('video').forEach(v => v.pause())", null)
+        }
+        PlaybackService.seek = { to ->
+            web.evaluateJavascript("document.querySelectorAll('video').forEach(v => v.currentTime = ${to / 1000.0})", null)
+        }
+        PlaybackService.skip = { next ->
+            if (next) web.evaluateJavascript("document.getElementById('movie_player')?.nextVideo()", null)
+            else web.evaluateJavascript(PREVIOUS_IN_LIST) { done -> if (done != "true" && web.canGoBack()) web.goBack() }
+        }
+        PlaybackService.start(context, web.title.orEmpty())
+        report(web)
+    }
+
+    /** Tells the media card what is playing, once a second while the page plays on. */
+    private fun report(web: WebView) {
+        if (behind !== web) return
+        web.evaluateJavascript(NOW_PLAYING) { answer ->
+            if (behind !== web) return@evaluateJavascript
+            runCatching {
+                val now = org.json.JSONObject(answer)
+                PlaybackService.update(PlaybackService.Info(now.getString("title"), now.getString("artist"),
+                    now.getString("art"), now.getLong("position"), now.getLong("duration"), now.getBoolean("playing"),
+                    now.getBoolean("skips")))
+            }
+            Handler(Looper.getMainLooper()).postDelayed({ report(web) }, 1000)
+        }
+    }
+
+    private fun stopBehind() {
+        val web = behind ?: return
+        behind = null
+        (web as? PlayerWebView)?.stayVisible = false
+        PlaybackService.control = null
+        PlaybackService.seek = null
+        PlaybackService.skip = null
+        PlaybackService.stop(context)
+    }
+
     fun pause() {
+        if (behind != null) return
+        // a floating video keeps playing
+        if (floating && (context as? android.app.Activity)?.isInPictureInPictureMode == true) return
         tabs.forEach { it.web.onPause() }
         page.web.pauseTimers()
     }
 
     fun resume() {
+        stopBehind()
         page.web.resumeTimers()
         tabs.forEach { it.web.onResume() }
     }
@@ -794,7 +941,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         prefs.all.keys.filter { it.startsWith("perm:") }.forEach { edit.remove(it) }
         edit.apply()
         GeolocationPermissions.getInstance().clearAll()
-        Toast.makeText(context, "Site permissions reset", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, tr("Site permissions reset"), Toast.LENGTH_SHORT).show()
     }
 
     private fun saveMarks() {
@@ -828,7 +975,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         if (url.isNotEmpty() && !url.startsWith("http")) return
         ownHome = url
         prefs.edit().putString("home", url).apply()
-        Toast.makeText(context, "Homepage saved", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, tr("Homepage saved"), Toast.LENGTH_SHORT).show()
     }
 
     fun exportData() {
@@ -838,8 +985,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 val all = JSONObject().put("bookmarks", marksToJson(marks))
                     .put("history", JSONArray(prefs.getString("history", "[]")))
                 context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(all.toString().toByteArray()) }
-            }.onSuccess { Toast.makeText(context, "Exported", Toast.LENGTH_SHORT).show() }
-                .onFailure { Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show() }
+            }.onSuccess { Toast.makeText(context, tr("Exported"), Toast.LENGTH_SHORT).show() }
+                .onFailure { Toast.makeText(context, tr("Export failed"), Toast.LENGTH_SHORT).show() }
         }
         pick(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
             .putExtra(Intent.EXTRA_TITLE, "swiftlet-backup.json"))
@@ -862,8 +1009,8 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
                 while (history.size > 200) history.removeAt(history.lastIndex)
                 saveMarks()
                 saveHistory()
-            }.onSuccess { Toast.makeText(context, "Imported", Toast.LENGTH_SHORT).show() }
-                .onFailure { Toast.makeText(context, "Not a Swiftlet backup file", Toast.LENGTH_SHORT).show() }
+            }.onSuccess { Toast.makeText(context, tr("Imported"), Toast.LENGTH_SHORT).show() }
+                .onFailure { Toast.makeText(context, tr("Not a Swiftlet backup file"), Toast.LENGTH_SHORT).show() }
         }
         pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"))
     }
@@ -1149,30 +1296,6 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         permissionChange++
     }
 
-    fun printPage() {
-        val title = page.title.ifEmpty { "Page" }
-        runCatching {
-            context.getSystemService(android.print.PrintManager::class.java)
-                .print(title, page.web.createPrintDocumentAdapter(title), null)
-        }.onFailure { Toast.makeText(context, "This page cannot be printed", Toast.LENGTH_SHORT).show() }
-    }
-
-    /** The page as one .mht file in Download/Swiftlet. */
-    fun savePage() {
-        if (!page.address.startsWith("http") || page.address == HOME_PAGE) return
-        val folder = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Swiftlet")
-        folder.mkdirs()
-        val name = page.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").trim().trimStart('.').take(60).ifEmpty { "page" }
-        var file = java.io.File(folder, "$name.mht")
-        var n = 1
-        while (file.exists()) file = java.io.File(folder, "$name (${n++}).mht")
-        page.web.saveWebArchive(file.path, false) { saved ->
-            if (saved != null) android.media.MediaScannerConnection.scanFile(context.applicationContext, arrayOf(saved), null, null)
-            Toast.makeText(context, if (saved != null) "Saved to Download/Swiftlet" else "The page could not be saved",
-                Toast.LENGTH_SHORT).show()
-        }
-    }
-
     fun useEngine(name: String) {
         engine = name
         prefs.edit().putString("engine", engine).apply()
@@ -1234,7 +1357,7 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
 
     /** Page text leaves the phone when translated, so the first time the person is asked. */
     fun startTranslation(to: String) {
-        if (!scripts) Toast.makeText(context, "Turn on JavaScript to translate", Toast.LENGTH_SHORT).show()
+        if (!scripts) Toast.makeText(context, tr("Turn on JavaScript to translate"), Toast.LENGTH_SHORT).show()
         else if (translateAllowed) page.translator.start(to) else asksTranslate = to
     }
 
@@ -1271,8 +1394,11 @@ class Browser(private val context: Context, private val pick: (Intent) -> Unit,
         for (i in 0 until saved.length()) add(saved.getString(i))
     }
 
+    /** Set in the browser's settings: history is not saved, recent searches are hidden. */
+    fun recentOff() = context.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("no_recent", false)
+
     private fun noteSearch(text: String) {
-        if (incognito) return
+        if (incognito || recentOff()) return
         searches.remove(text)
         searches.add(0, text)
         while (searches.size > 4) searches.removeAt(searches.lastIndex)
@@ -1317,7 +1443,7 @@ private fun HomePage(browser: Browser) {
             0f to if (browser.query == null) top else CouiTheme.colorScheme.background, (if (light) 0.3f else 0.45f) to CouiTheme.colorScheme.background))
         .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = if (browser.query == null) 150.dp else 12.dp, bottom = 120.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        if (browser.query == null) Label("Swiftlet", size = 48)
+        if (browser.query == null) Label(tr("Swiftlet"), size = 48)
         Row(Modifier.fillMaxWidth().height(48.dp).then(if (light) Modifier.shadow(6.dp, CouiCapsuleShape).background(Color.White, CouiCapsuleShape)
             else Modifier.background(CouiPageDefaults.themeColors().card, CouiCapsuleShape))
             .padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1334,7 +1460,7 @@ private fun HomePage(browser: Browser) {
                     if (it.isFocused) browser.query = text
                     else if (browser.query != null) browser.query = null
                 },
-                placeholder = "Search or enter a URL",
+                placeholder = tr("Search or enter a URL"),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 textStyle = TextStyle(fontSize = 15.sp),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search),
@@ -1342,7 +1468,7 @@ private fun HomePage(browser: Browser) {
             Box(Modifier.size(40.dp).clip(CircleShape).clickable { browser.voice() }, contentAlignment = Alignment.Center) {
                 Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_mic), contentDescription = "Voice search", tint = faint)
             }
-            if (browser.query != null) Label("Search", Modifier.clickable { focus.clearFocus(); browser.go(text) }
+            if (browser.query != null) Label(tr("Search"), Modifier.clickable { focus.clearFocus(); browser.go(text) }
                 .padding(horizontal = 10.dp, vertical = 8.dp), color = faint)
         }
         if (browser.query != null) Column { Suggestions(browser) }
@@ -1369,7 +1495,7 @@ private fun HomePage(browser: Browser) {
                                 .then(if (disc) Modifier.background(Color.White).padding(6.dp) else Modifier))
                             else Label(item?.title?.take(1) ?: "+", size = 24)
                         }
-                        Label(item?.title ?: "Add", size = 12, color = CouiTheme.contentColor.copy(alpha = 0.65f))
+                        Label(item?.title ?: tr("Add"), size = 12, color = CouiTheme.contentColor.copy(alpha = 0.65f))
                     }
                 }
                 repeat(5 - row.size) { Box(Modifier.weight(1f)) }
@@ -1380,31 +1506,31 @@ private fun HomePage(browser: Browser) {
         var name by remember { mutableStateOf("") }
         var url by remember { mutableStateOf("") }
         Dialog(onDismissRequest = { adding = false },
-            confirmAction = CouiDialogAction("Add", { browser.addShortcut(name, url); adding = false },
+            confirmAction = CouiDialogAction(tr("Add"), { browser.addShortcut(name, url); adding = false },
                 style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { adding = false })) {
+            dismissAction = CouiDialogAction(tr("Cancel"), { adding = false })) {
             Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Label("Add shortcut", size = 20)
-                TextField(value = name, onValueChange = { name = it }, placeholder = "Name", modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                Label(tr("Add shortcut"), size = 20)
+                TextField(value = name, onValueChange = { name = it }, placeholder = tr("Name"), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(CouiTheme.contentColor.copy(alpha = 0.08f)))
-                TextField(value = url, onValueChange = { url = it }, placeholder = "Address", modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                TextField(value = url, onValueChange = { url = it }, placeholder = tr("Address"), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(CouiTheme.contentColor.copy(alpha = 0.08f)))
             }
         }
     }
     removing?.let { item ->
-        Dialog(onDismissRequest = { removing = null }, title = "Remove shortcut?",
+        Dialog(onDismissRequest = { removing = null }, title = tr("Remove shortcut?"),
             message = if (item.title == "Google" && item.url == "https://www.google.com/") browser.engine else item.title,
-            confirmAction = CouiDialogAction("Remove", { browser.removeShortcut(item); removing = null },
+            confirmAction = CouiDialogAction(tr("Remove"), { browser.removeShortcut(item); removing = null },
                 style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { removing = null }))
+            dismissAction = CouiDialogAction(tr("Cancel"), { removing = null }))
     }
 }
 
 /** Copied text, then history and bookmarks that match what is being typed. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun Suggestions(browser: Browser) {
+private fun Suggestions(browser: Browser, edit: (String) -> Unit = {}) {
     val typed = browser.query?.trim() ?: return
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -1416,13 +1542,6 @@ private fun Suggestions(browser: Browser) {
         .distinctBy { it.second }.take(if (typed.isEmpty()) 0 else 5)
     val faint = CouiTheme.contentColor.copy(alpha = 0.6f)
     var wiping by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label("History", Modifier.weight(1f), size = 18)
-        if (browser.searches.isNotEmpty()) Box(Modifier.size(44.dp).clip(CircleShape).clickable { wiping = true },
-            contentAlignment = Alignment.Center) {
-            Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_trash), contentDescription = "Clear searches", tint = faint)
-        }
-    }
     @Composable
     fun Line(title: String, under: String, tap: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = tap)
         .padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -1440,25 +1559,70 @@ private fun Suggestions(browser: Browser) {
             if (under.isNotEmpty()) Label(under, size = 13, color = faint)
         }
     }
-    if (typed.isEmpty()) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        browser.searches.forEach { word ->
-            Box(Modifier.clip(CouiCapsuleShape).background(CouiTheme.contentColor.copy(alpha = 0.1f))
-                .clickable { open(word) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Label(if (word.length > 22) word.take(22) + "\u2026" else word, size = 13)
+    @Composable
+    fun Act(icon: Int, name: String, tap: () -> Unit) = Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = tap),
+        contentAlignment = Alignment.Center) {
+        Icon(imageVector = ImageVector.vectorResource(icon), contentDescription = name, tint = faint)
+    }
+    val card = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp))
+        .background(CouiPageDefaults.themeColors().card)
+    val here = browser.page.address
+    if (typed.isEmpty() && here.startsWith("http") && here != HOME_PAGE) {
+        val host = Uri.parse(here).host.orEmpty()
+        Row(card.clickable { open(here) }.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            browser.iconOf(host)?.let {
+                androidx.compose.foundation.Image(it, null, Modifier.padding(end = 12.dp).size(24.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                BasicText(browser.page.web.title?.ifEmpty { null } ?: host, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = CouiTheme.contentColor, fontSize = 15.sp))
+                BasicText(here, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = faint, fontSize = 12.sp))
+            }
+            Act(R.drawable.ic_menu_share, tr("Share")) {
+                context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, here), "Share link"))
+            }
+            Act(R.drawable.ic_copy, tr("Copy")) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("link", here))
+                Toast.makeText(context, tr("Link copied"), Toast.LENGTH_SHORT).show()
+            }
+            Act(R.drawable.ic_edit, tr("Edit")) { edit(here) }
+        }
+    }
+    // the clipboard is read only when asked for, so that Android does not report a paste on every focus
+    var revealed by remember { mutableStateOf<String?>(null) }
+    fun copied() = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+    if (typed.isEmpty() && clipboard.hasPrimaryClip()) Row(card.clickable { copied()?.let { open(it) } }
+        .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicText(revealed ?: tr("Link that you copied"), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = CouiTheme.contentColor, fontSize = 15.sp))
+        Act(R.drawable.ic_eye, tr("Show")) { revealed = if (revealed == null) copied() else null }
+    }
+    if (!browser.recentOff()) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label(tr("Recent searches"), Modifier.weight(1f), size = 18)
+            if (browser.searches.isNotEmpty()) Box(Modifier.size(44.dp).clip(CircleShape).clickable { wiping = true },
+                contentAlignment = Alignment.Center) {
+                Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_trash), contentDescription = "Clear searches", tint = faint)
+            }
+        }
+        if (typed.isEmpty()) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            browser.searches.forEach { word ->
+                Box(Modifier.clip(CouiCapsuleShape).background(CouiTheme.contentColor.copy(alpha = 0.1f))
+                    .clickable { open(word) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Label(if (word.length > 22) word.take(22) + "\u2026" else word, size = 13)
+                }
             }
         }
     }
-    // read only when tapped, so that Android does not report a paste on every focus
-    if (typed.isEmpty() && clipboard.hasPrimaryClip()) Line("Open copied text", "") {
-        clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { open(it) }
-    }
     if (typed.isNotEmpty()) Line("Search \u201C$typed\u201D", "") { open(typed) }
     found.forEach { (title, url) -> Line(title.ifEmpty { url }, Uri.parse(url).host ?: url) { open(url) } }
-    if (wiping) Dialog(onDismissRequest = { wiping = false }, title = "Clear searches?",
-        message = "Your recent searches will be removed.",
-        confirmAction = CouiDialogAction("Clear", { browser.clearSearches(); wiping = false }, style = CouiButtonStyle.Primary),
-        dismissAction = CouiDialogAction("Cancel", { wiping = false }))
+    if (wiping) Dialog(onDismissRequest = { wiping = false }, title = tr("Clear searches?"),
+        message = tr("Your recent searches will be removed."),
+        confirmAction = CouiDialogAction(tr("Clear"), { browser.clearSearches(); wiping = false }, style = CouiButtonStyle.Primary),
+        dismissAction = CouiDialogAction(tr("Cancel"), { wiping = false }))
 }
 
 /** Google's icon comes on a white disc; only its colours are wanted in the search bar. */
@@ -1510,14 +1674,27 @@ private fun readColor(tab: Page, view: WebView) = view.evaluateJavascript(PAGE_C
 fun BrowserPage(
     browser: Browser, modifier: Modifier, bottom: androidx.compose.ui.unit.Dp,
     download: (String) -> Unit, youtube: (String) -> Unit, exit: () -> Unit,
-    playlist: ((String) -> Unit)? = null      // not in the private window, which has no Python
+    playlist: ((String) -> Unit)? = null,     // not in the private window, which has no Python
+    atBottom: Boolean = false,                // address bar under the page
+    moveBar: (Boolean) -> Unit = {},          // its switch in the browser's settings
+    app: ((Int) -> Unit)? = null              // opens another page of the app
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val surface = CouiPageDefaults.themeColors().card
     val light = CouiTheme.contentColor.luminance() < 0.5f
     val tab = browser.page
-    var typed by remember(tab, tab.address) { mutableStateOf(if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) "" else tab.address) }
+    // short form while reading: no https://, www. or closing slash
+    val shown = if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) ""
+        else tab.address.removePrefix("https://").removePrefix("www.").removeSuffix("/")
+    // one field for each tab: a page that moves on while you type must not wipe the text
+    val field = remember(tab) { TextFieldState(shown) }
+    var editing by remember(field) { mutableStateOf(false) }
+    LaunchedEffect(field, shown) { if (!editing) field.setTextAndPlaceCursorAtEnd(shown) }
+    LaunchedEffect(field, editing) {
+        // after leaving the field query is null, and must stay so or the panel covers the page
+        if (editing) snapshotFlow { field.text.toString() }.collect { if (browser.query != null) browser.query = it }
+    }
     val listed = playlist != null && tab.address.isNotEmpty() && onSite(tab.address, listOf("youtube.com")) &&
         !Uri.parse(tab.address).getQueryParameter("list").isNullOrEmpty()
     val page = tab.address.takeIf { it.isNotEmpty() && onSite(it, SOCIAL) && (listed || VIDEO_PAGE.containsMatchIn(it)) }
@@ -1526,21 +1703,72 @@ fun BrowserPage(
     either?.let { url ->
         Dialog(
             onDismissRequest = { either = null },
-            title = "Download",
-            message = "This video is part of a playlist.",
-            neutralAction = CouiDialogAction("This video", { either = null; browser.share(url); youtube(url) }),
-            confirmAction = CouiDialogAction("Whole playlist", { either = null; playlist?.invoke(url) },
-                style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { either = null })
+            title = tr("Download"),
+            message = tr("This video is part of a playlist."),
+            neutralAction = CouiDialogAction(tr("This video"), { either = null; browser.share(url); youtube(url) },
+                colors = CouiButtonDefaults.secondaryColors().copy(content = CouiTheme.contentColor)),
+            confirmAction = CouiDialogAction(tr("Whole playlist"), { either = null; playlist?.invoke(url) },
+                colors = CouiButtonDefaults.secondaryColors().copy(content = CouiTheme.contentColor)),
+            dismissAction = CouiDialogAction(tr("Cancel"), { either = null },
+                colors = CouiButtonDefaults.secondaryColors().copy(content = CouiDialogDefaults.colors(CouiTheme.isDark).destructive))
         )
     }
     val items = listOfNotNull(page) + tab.found
 
-    LaunchedEffect(browser.wanted) {
-        browser.wanted?.let { browser.wanted = null; browser.share(it); youtube(it) }
+    // a file found on the page opens the same card as a tapped download
+    fun ask(url: String) { browser.open = false; browser.asked = Asked(url, fileName(url, null, null), 0) }
+    LaunchedEffect(browser.open, tab.found.size) {
+        if (browser.open && items.size == 1 && tab.found.size == 1) ask(tab.found[0])
+    }
+
+    // several files: choose one in the same card, then the download card takes over
+    if (browser.open && !(items.size == 1 && tab.found.size == 1)) Dialog(
+        onDismissRequest = { browser.open = false },
+        confirmAction = CouiDialogAction(tr("Cancel"), { browser.open = false })
+    ) {
+        val faint = CouiTheme.colorScheme.onSurfaceVariant
+        Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+            Label(tr("Download file"), Modifier.padding(top = 16.dp, bottom = 12.dp), size = 20)
+            items.forEach { url ->
+                val uri = Uri.parse(url)
+                Column(Modifier.fillMaxWidth().clickable {
+                    if (url in tab.found) ask(url)
+                    else {
+                        browser.open = false
+                        browser.share(url)
+                        download(url)
+                        Toast.makeText(context, tr("Download started"), Toast.LENGTH_SHORT).show()
+                    }
+                }.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BasicText(uri.lastPathSegment ?: url, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = CouiTheme.contentColor, fontSize = 16.sp))
+                    Label(uri.host.orEmpty(), size = 13, color = faint)
+                    Divider()
+                }
+            }
+        }
     }
 
     browser.asked?.let { file ->
+        // a found link does not say its size, so ask the server (not from a private window)
+        var size by remember(file) { mutableStateOf(file.size) }
+        val agent = tab.web.settings.userAgentString
+        LaunchedEffect(file) {
+            if (file.size <= 0 && !browser.incognito) size = withContext(Dispatchers.IO) {
+                runCatching {
+                    val link = java.net.URL(file.url).openConnection() as java.net.HttpURLConnection
+                    try {
+                        link.requestMethod = "HEAD"
+                        link.connectTimeout = 8000
+                        link.readTimeout = 8000
+                        link.setRequestProperty("User-Agent", agent)
+                        link.setRequestProperty("Accept-Encoding", "identity")
+                        android.webkit.CookieManager.getInstance().getCookie(file.url)?.let { link.setRequestProperty("Cookie", it) }
+                        if (link.responseCode == 200) link.contentLengthLong else 0L
+                    } finally { link.disconnect() }
+                }.getOrDefault(0L)
+            }
+        }
         // the name is edited without its type, which is shown beside it
         val type = file.name.substringAfterLast('.', "")
         var name by remember(file) { mutableStateOf(if (type.isEmpty()) file.name else file.name.dropLast(type.length + 1)) }
@@ -1549,21 +1777,21 @@ fun BrowserPage(
         val faint = CouiTheme.colorScheme.onSurfaceVariant
         Dialog(
             onDismissRequest = { browser.asked = null },
-            confirmAction = CouiDialogAction("Start", {
+            confirmAction = CouiDialogAction(tr("Start"), {
                 browser.asked = null
                 browser.share(file.url)
                 val typed = name.trim().ifEmpty { "file" }
                 browser.rename(file.url, if (type.isEmpty()) typed else "$typed.$type")
                 download(file.url)
-                Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, tr("Download started"), Toast.LENGTH_SHORT).show()
             }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { browser.asked = null })
+            dismissAction = CouiDialogAction(tr("Cancel"), { browser.asked = null })
         ) {
             val accent = CouiTheme.colorScheme.accent
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Label("Download file", Modifier.padding(top = 16.dp, bottom = 6.dp), size = 20)
+                Label(tr("Download file"), Modifier.padding(top = 16.dp, bottom = 6.dp), size = 20)
                 Column {
-                    Label("Save as:", size = 14, color = faint)
+                    Label(tr("Save as:"), size = 14, color = faint)
                     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Bottom) {
                         Column(Modifier.weight(1f)) {
                             BasicTextField(value = name, onValueChange = { name = it.replace("\n", "") },
@@ -1578,17 +1806,17 @@ fun BrowserPage(
                     }
                 }
                 // 1024-based like download managers; the site may not say the size at all
-                Label(if (file.size <= 0) "Size unknown" else (if (file.size < 1L shl 30)
-                    "%.2fMB".format(file.size / 1048576.0) else "%.2fGB".format(file.size / 1073741824.0)) +
-                    " (${file.size} bytes)", size = 14, color = faint)
-                Label("Save to Download/Swiftlet · " + Formatter.formatFileSize(context, free) + " free",
+                Label(if (size <= 0) "Size unknown" else (if (size < 1L shl 30)
+                    "%.2fMB".format(size / 1048576.0) else "%.2fGB".format(size / 1073741824.0)) +
+                    " (${size} bytes)", size = 14, color = faint)
+                Label(tr("Save to Download/Swiftlet · ") + Formatter.formatFileSize(context, free) + " free",
                     size = 13, color = faint)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label(Uri.parse(file.url).host.orEmpty(), Modifier.weight(1f), size = 13, color = faint)
-                    Label("Copy link", Modifier.clickable {
+                    Label(tr("Copy link"), Modifier.clickable {
                         context.getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("link", file.url))
-                        Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, tr("Link copied"), Toast.LENGTH_SHORT).show()
                     }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp), size = 14, color = accent)
                 }
             }
@@ -1598,46 +1826,46 @@ fun BrowserPage(
     browser.askedPage?.let { file ->
         Dialog(
             onDismissRequest = { browser.askedPage = null },
-            title = "Save file?",
+            title = tr("Save file?"),
             message = "${Uri.parse(file.web.url.orEmpty()).host ?: "This page"} wants to save a " +
                 "${file.mime?.ifEmpty { null } ?: "unknown type"} file to Download/Swiftlet.",
-            confirmAction = CouiDialogAction("Save", {
+            confirmAction = CouiDialogAction(tr("Save"), {
                 browser.askedPage = null
                 savePageFile(file.web, file.url, file.disposition, file.mime)
             }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { browser.askedPage = null })
+            dismissAction = CouiDialogAction(tr("Cancel"), { browser.askedPage = null })
         )
     }
     if (browser.asksTranslate != null) Dialog(
         onDismissRequest = { browser.asksTranslate = null },
-        title = "Translate with Google?",
-        message = "The text of the page, including anything private on it, is sent to Google.",
-        confirmAction = CouiDialogAction("Translate", { browser.allowTranslation() }, style = CouiButtonStyle.Primary),
-        dismissAction = CouiDialogAction("Cancel", { browser.asksTranslate = null })
+        title = tr("Translate with Google?"),
+        message = tr("The text of the page, including anything private on it, is sent to Google."),
+        confirmAction = CouiDialogAction(tr("Translate"), { browser.allowTranslation() }, style = CouiButtonStyle.Primary),
+        dismissAction = CouiDialogAction(tr("Cancel"), { browser.asksTranslate = null })
     )
     browser.newWindow?.let { w ->
         Dialog(
             onDismissRequest = { w.answer(false) },
-            title = "Open new window?",
+            title = tr("Open new window?"),
             message = "${w.from} wants to open a new window.",
-            confirmAction = CouiDialogAction("Open", { w.answer(true) }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Block", { w.answer(false) })
+            confirmAction = CouiDialogAction(tr("Open"), { w.answer(true) }, style = CouiButtonStyle.Primary),
+            dismissAction = CouiDialogAction(tr("Block"), { w.answer(false) })
         )
     }
     browser.jump?.let { j ->
         Dialog(
             onDismissRequest = { browser.jump = null },
-            title = "Redirect blocked",
+            title = tr("Redirect blocked"),
             message = "The page tried to move to ${Uri.parse(j.url).host}.",
-            confirmAction = CouiDialogAction("Open", { browser.jump = null; j.web.loadUrl(j.url) }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Stay", { browser.jump = null })
+            confirmAction = CouiDialogAction(tr("Open"), { browser.jump = null; j.web.loadUrl(j.url) }, style = CouiButtonStyle.Primary),
+            dismissAction = CouiDialogAction(tr("Stay"), { browser.jump = null })
         )
     }
     if (browser.unsafe.isNotEmpty()) Dialog(
         onDismissRequest = { browser.unsafe = "" },
-        title = "Dangerous site blocked",
+        title = tr("Dangerous site blocked"),
         message = "Google Safe Browsing reports that ${browser.unsafe} may harm your phone or steal your data.",
-        confirmAction = CouiDialogAction("OK", { browser.unsafe = "" }, style = CouiButtonStyle.Primary)
+        confirmAction = CouiDialogAction(tr("OK"), { browser.unsafe = "" }, style = CouiButtonStyle.Primary)
     )
     browser.login?.let { login -> LoginDialog(login) { browser.login = null } }
 
@@ -1646,8 +1874,8 @@ fun BrowserPage(
             onDismissRequest = { w.answer(null) },
             title = "Allow ${w.what}?",
             message = "${w.origin} wants to use your ${w.what}.",
-            confirmAction = CouiDialogAction("Allow", { w.answer(true) }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Block", { w.answer(false) })
+            confirmAction = CouiDialogAction(tr("Allow"), { w.answer(true) }, style = CouiButtonStyle.Primary),
+            dismissAction = CouiDialogAction(tr("Block"), { w.answer(false) })
         )
     }
     browser.editing?.let { mark ->
@@ -1655,14 +1883,14 @@ fun BrowserPage(
         var url by remember(mark) { mutableStateOf(mark.url) }
         Dialog(
             onDismissRequest = { browser.editing = null },
-            confirmAction = CouiDialogAction("Save", { browser.changeMark(mark, title, url.trim()); browser.editing = null },
+            confirmAction = CouiDialogAction(tr("Save"), { browser.changeMark(mark, title, url.trim()); browser.editing = null },
                 style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { browser.editing = null })
+            dismissAction = CouiDialogAction(tr("Cancel"), { browser.editing = null })
         ) {
             Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Label("Edit bookmark", size = 20)
-                TextField(value = title, onValueChange = { title = it }, placeholder = "Name", modifier = Modifier.fillMaxWidth())
-                TextField(value = url, onValueChange = { url = it }, placeholder = "Address", modifier = Modifier.fillMaxWidth())
+                Label(tr("Edit bookmark"), size = 20)
+                TextField(value = title, onValueChange = { title = it }, placeholder = tr("Name"), modifier = Modifier.fillMaxWidth())
+                TextField(value = url, onValueChange = { url = it }, placeholder = tr("Address"), modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -1670,11 +1898,11 @@ fun BrowserPage(
     var quitting by remember { mutableStateOf(false) }
     if (quitting) Dialog(
         onDismissRequest = { quitting = false },
-        title = "Close private window?",
-        message = "All private tabs will be closed.",
-        confirmAction = CouiDialogAction("Yes", { quitting = false; browser.closeAll(); exit() },
+        title = tr("Close private window?"),
+        message = tr("All private tabs will be closed."),
+        confirmAction = CouiDialogAction(tr("Yes"), { quitting = false; browser.closeAll(); exit() },
             style = CouiButtonStyle.Primary),
-        dismissAction = CouiDialogAction("No", { quitting = false })
+        dismissAction = CouiDialogAction(tr("No"), { quitting = false })
     )
     BackHandler {
         when {
@@ -1682,11 +1910,13 @@ fun BrowserPage(
             browser.finding -> browser.closeFind()
             browser.panel.isNotEmpty() -> browser.panel = ""
             browser.open -> browser.open = false
-            !browser.back() -> if (browser.incognito) quitting = true else exit()
+            // as in Chrome: with no page to go back to, the app is put away
+            !browser.back() -> if (browser.incognito) quitting = true
+                else (context as? android.app.Activity)?.moveTaskToBack(true)
         }
     }
-    if (browser.panel in listOf("history", "filters", "bookmarks", "permissions", "console", "settings")) {
-        Panel(browser, modifier.padding(bottom = 8.dp))
+    if (browser.panel in listOf("history", "filters", "bookmarks", "permissions", "settings")) {
+        Panel(browser, modifier.padding(bottom = 8.dp), atBottom, moveBar)
         return
     }
     if (browser.panel == "tabs") {
@@ -1700,35 +1930,77 @@ fun BrowserPage(
         contentAlignment = Alignment.Center
     ) { Label(sign, size = 22) }
 
-    Column(modifier) {
-        AnimatedVisibility((!browser.barHidden || browser.panel == "menu") &&
+    // pages add their video late, so keep looking
+    var hasVideo by remember(tab) { mutableStateOf(false) }
+    LaunchedEffect(tab, tab.address) {
+        hasVideo = false
+        while (tab.address != HOME_PAGE) {
+            tab.web.evaluateJavascript(HAS_VIDEO) { hasVideo = it == "true" }
+            kotlinx.coroutines.delay(1500)
+        }
+    }
+
+    // the start page stays as it is
+    val low = atBottom && tab.address != HOME_PAGE
+    val bar: @Composable () -> Unit = {
+        AnimatedVisibility(!browser.floating && (!browser.barHidden || browser.panel == "menu") &&
             !(browser.query != null && tab.address == HOME_PAGE),      // searching takes the whole start page
             enter = expandVertically(), exit = shrinkVertically()) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (tab.address == HOME_PAGE) Box(Modifier.weight(1f).height(40.dp))
                 else {
+                Box(Modifier.padding(end = 4.dp).size(40.dp).clip(CircleShape)
+                    .clickable { focus.clearFocus(); browser.go(browser.home) }
+                    .semantics { contentDescription = "Home" },
+                    contentAlignment = Alignment.Center) {
+                    Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_home),
+                        contentDescription = null, modifier = Modifier.size(22.dp))
+                }
                 // a slim field: the kit's own is taller than a browser bar needs
                 TextField(
-                    value = typed, onValueChange = { typed = it; browser.query = it },
+                    state = field,
                     modifier = Modifier.weight(1f).height(40.dp).clip(CouiCapsuleShape)
                         .onFocusChanged {
-                            if (it.isFocused) { typed = ""; browser.query = "" }
+                            editing = it.isFocused
+                            if (it.isFocused) { field.clearText(); browser.query = "" }
                             else if (browser.query != null) {
                                 browser.query = null
-                                typed = if (tab.address.trimEnd('/') == browser.home.trimEnd('/')) "" else tab.address
+                                field.setTextAndPlaceCursorAtEnd(shown)
                             }
                         }
                         // the card colour vanishes on a tinted page, so tint the field from the text colour
                         .background(if (tab.color == null) surface else CouiTheme.contentColor.copy(alpha = 0.1f)),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     textStyle = TextStyle(fontSize = 15.sp),
-                    placeholder = if (browser.incognito) "Private: search or type address" else "Search or type address",
+                    placeholder = if (browser.incognito) tr("Private: search or type address")
+                        else tr("Search %s or type URL").format(browser.engine),
+                    // the search engine while typing, the site's permissions while reading
+                    leading = {
+                        if (editing) {
+                            val from = ENGINES.getValue(browser.engine)
+                            val logo = browser.iconOf(Uri.parse(from).host ?: "")
+                            LaunchedEffect(from) { browser.fetchIcon(from) }
+                            if (logo != null) androidx.compose.foundation.Image(
+                                remember(logo) { if (browser.engine.contains("google", true)) noWhite(logo) else logo },
+                                null, Modifier.padding(end = 8.dp).size(18.dp))
+                            else Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_search),
+                                contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+                        } else Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_site),
+                            contentDescription = "Site permissions",
+                            modifier = Modifier.padding(end = 8.dp).size(18.dp).clickable { browser.panel = "permissions" })
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { val to = typed; focus.clearFocus(); browser.go(to) })
+                    onKeyboardAction = { val to = field.text.toString(); focus.clearFocus(); browser.go(to) }
                 )
-                if (!browser.query.isNullOrEmpty()) Box(Modifier.size(36.dp).clip(CircleShape)
-                    .clickable { typed = ""; browser.query = "" }.semantics { contentDescription = "Clear" },
+                if (editing && field.text.isNotEmpty()) Box(Modifier.size(36.dp).clip(CircleShape)
+                    .clickable { field.clearText() }.semantics { contentDescription = "Clear" },
                     contentAlignment = Alignment.Center) { Label("\u2715", size = 16) }
+                }
+                if (hasVideo && !editing) Box(Modifier.padding(start = 4.dp).size(40.dp).clip(CircleShape)
+                    .clickable { browser.floatVideo() }.semantics { contentDescription = "Floating video" },
+                    contentAlignment = Alignment.Center) {
+                    Icon(imageVector = ImageVector.vectorResource(R.drawable.ic_menu_float),
+                        contentDescription = null, modifier = Modifier.size(24.dp))
                 }
                 Box(Modifier.padding(start = 4.dp).size(40.dp).clip(CircleShape).clickable { browser.openTabs() }
                     .semantics { contentDescription = "Tabs" },
@@ -1743,10 +2015,14 @@ fun BrowserPage(
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         repeat(3) { Box(Modifier.size(4.5.dp).clip(CircleShape).background(CouiTheme.contentColor)) }
                     }
-                    BrowserMenu(browser, items.isNotEmpty())
+                    BrowserMenu(browser, items.isNotEmpty(), app.takeIf { low })
                 }
             }
         }
+    }
+
+    Column(if (low) modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)) else modifier) {
+        if (!low) bar()
         if (browser.finding) FindBar(browser)
         if (tab.progress < 100) Box(
             Modifier.fillMaxWidth(tab.progress / 100f).height(2.dp).background(CouiTheme.colorScheme.accent))
@@ -1760,19 +2036,21 @@ fun BrowserPage(
                         // without this WebView counts as wrap-content and sizes page heights (vh) wrongly
                         tab.web.apply { layoutParams = ViewGroup.LayoutParams(-1, -1) }
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().clipToBounds(),
                     // no white flash between pages in the dark theme
                     update = { it.setBackgroundColor(if (light) android.graphics.Color.WHITE else android.graphics.Color.BLACK) }
                 )
             }
             if (tab.address == HOME_PAGE) HomePage(browser)
             else if (browser.query != null) Column(Modifier.fillMaxSize().background(CouiTheme.colorScheme.background)
-                .verticalScroll(rememberScrollState()).padding(12.dp)) { Suggestions(browser) }
+                .verticalScroll(rememberScrollState()).padding(12.dp)) {
+                Suggestions(browser) { field.setTextAndPlaceCursorAtEnd(it) }
+            }
             if (tab.translation != Translation.NONE && !tab.translateHidden) TranslateBar(browser,
                 Modifier.align(Alignment.TopCenter))
             if (tab.error.isNotEmpty()) LoadError(tab.address, tab.error) { tab.web.reload() }
-            if (items.isNotEmpty() && !browser.open) Box(
-                Modifier.align(Alignment.BottomEnd).padding(bottom = bottom).padding(16.dp).size(60.dp).clip(CircleShape)
+            if (items.isNotEmpty() && !browser.open && !browser.floating) Box(
+                Modifier.align(Alignment.BottomEnd).padding(bottom = if (low) 0.dp else bottom).padding(16.dp).size(60.dp).clip(CircleShape)
                     .background(CouiTheme.colorScheme.accent).clickable {
                         // a video page goes straight to its sheet, the list is only for files found on other pages
                         when {
@@ -1794,30 +2072,8 @@ fun BrowserPage(
                     line(at(9.5f, 2.5f), tip)
                 }
             }
-            if (browser.open) Column(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = bottom).fillMaxWidth().heightIn(max = 340.dp)
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    // the card colour is see-through, so make it solid or the page shows behind the text
-                    .background(surface.compositeOver(if (light) Color.White else Color.Black))
-                    .verticalScroll(rememberScrollState()).padding(16.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Tap to download", Modifier.weight(1f), size = 18)
-                    Tool("✕") { browser.open = false }
-                }
-                items.forEach { url ->
-                    Column(Modifier.fillMaxWidth().clickable {
-                        browser.open = false
-                        browser.share(url)
-                        download(url)
-                        Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
-                    }.padding(vertical = 10.dp)) {
-                        Label(Uri.parse(url).lastPathSegment ?: url)
-                        Label(url, size = 12, color = CouiTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
         }
+        if (low) bar()
     }
 }
 
@@ -1848,7 +2104,7 @@ private fun TabGrid(browser: Browser, modifier: Modifier, surface: Color) {
                 Spacer(Modifier.weight(1f))
                 Label("${picked.size} selected", size = 18)
                 Spacer(Modifier.weight(1f))
-                Label("Close", Modifier.clip(CircleShape).clickable(enabled = picked.isNotEmpty()) {
+                Label(tr("Close"), Modifier.clip(CircleShape).clickable(enabled = picked.isNotEmpty()) {
                     picked.forEach { t -> browser.tabs.indexOf(t).let { if (it >= 0) browser.close(it) } }
                     stopPicking()
                 }.padding(10.dp), color = if (picked.isEmpty()) CouiTheme.colorScheme.onSurfaceVariant else accent)
@@ -1885,7 +2141,7 @@ private fun TabGrid(browser: Browser, modifier: Modifier, surface: Color) {
             val wide = limits.maxWidth + side * 2
             val bar = measurable.measure(limits.copy(minWidth = wide, maxWidth = wide))
             layout(limits.maxWidth, bar.height) { bar.place(-side, 0) }
-        }) { PanelSearch(query, { query = it }, "Search your tabs") }
+        }) { PanelSearch(query, { query = it }, tr("Search your tabs")) }
         LazyVerticalGrid(
             GridCells.Fixed(2), Modifier.weight(1f).padding(top = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1953,7 +2209,7 @@ private fun HeaderButton(tap: () -> Unit, content: @Composable () -> Unit) {
 @Composable
 private fun menuItem(key: String, text: String, icon: Int, divider: Boolean = false, checked: Boolean? = null,
                  enabled: Boolean = true) = CouiMenuItem(
-    value = key, text = text, icon = ImageVector.vectorResource(icon), dividerBefore = divider,
+    value = key, text = tr(text), icon = ImageVector.vectorResource(icon), dividerBefore = divider,
     checked = checked, enabled = enabled)
 
 /** The name the server gives, then one found in the address. Android's guess alone often ends in ".bin". */
@@ -1996,7 +2252,7 @@ private fun LinkMenu(browser: Browser) {
                 "copy" -> {
                     context.getSystemService(ClipboardManager::class.java)
                         .setPrimaryClip(ClipData.newPlainText("link", link))
-                    Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, tr("Link copied"), Toast.LENGTH_SHORT).show()
                 }
                 "share" -> {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
@@ -2022,7 +2278,7 @@ private fun FindBar(browser: Browser) {
 
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         TextField(value = text, onValueChange = { text = it; browser.find(it) }, modifier = Modifier.weight(1f),
-            placeholder = "Find in page", autoFocus = true)
+            placeholder = tr("Find in page"), autoFocus = true)
         Label(browser.page.matches, Modifier.padding(horizontal = 8.dp), size = 13)
         Key("↑", "Previous match") { browser.page.web.findNext(false) }
         Key("↓", "Next match") { browser.page.web.findNext(true) }
@@ -2036,9 +2292,9 @@ private fun TranslateBar(browser: Browser, modifier: Modifier) {
     val tab = browser.page
     var choosing by remember { mutableStateOf(false) }
     val action = when (tab.translation) {
-        Translation.OFFER -> "Translate"
-        Translation.FAILED -> "Retry"
-        else -> "Undo"
+        Translation.OFFER -> tr("Translate")
+        Translation.FAILED -> tr("Retry")
+        else -> tr("Undo")
     }
     var dragged by remember { mutableFloatStateOf(0f) }
     val solid = CouiPageDefaults.themeColors().card.compositeOver(
@@ -2066,7 +2322,7 @@ private fun TranslateBar(browser: Browser, modifier: Modifier) {
                     if (tab.translation == Translation.BUSY) Box(Modifier.width(60.dp),
                         contentAlignment = Alignment.Center) { Spinner() }
                     else Box(Modifier.width(60.dp).height(40.dp).clip(CouiCapsuleShape).clickable {
-                        if (action == "Undo") tab.translator.stop() else browser.startTranslation(browser.language)
+                        if (action == tr("Undo")) tab.translator.stop() else browser.startTranslation(browser.language)
                     }, contentAlignment = Alignment.Center) {
                         Label(action, size = 14, color = CouiTheme.colorScheme.accent)
                     }
@@ -2074,22 +2330,22 @@ private fun TranslateBar(browser: Browser, modifier: Modifier) {
             }
         ) {
             Label(when (tab.translation) {
-                Translation.OFFER -> "Translate page?"
-                Translation.BUSY -> "Translating page"
-                Translation.FAILED -> "Translation failed"
-                else -> "Page translated"
+                Translation.OFFER -> tr("Translate page?")
+                Translation.BUSY -> tr("Translating page")
+                Translation.FAILED -> tr("Translation failed")
+                else -> tr("Page translated")
             })
         }
     }
     SingleChoiceDialog(
         visible = choosing,
-        title = "Translate to",
+        title = tr("Translate to"),
         items = LANGUAGES.map { (code, name) -> CouiSingleChoiceItem(code, name) },
         selectedValue = browser.language,
         onItemSelected = { choosing = false; browser.translate(it) },
         onDismissRequest = { choosing = false },
         actionRows = listOf(listOf(CouiDialogAction(
-            if (browser.autoTranslate) "Turn off auto translate" else "Always translate",
+            if (browser.autoTranslate) tr("Turn off auto translate") else tr("Always translate"),
             { choosing = false; browser.toggleAutoTranslate() })))
     )
 }
@@ -2107,7 +2363,7 @@ private fun Spinner() {
 
 /** The browser's three-dot menu. */
 @Composable
-private fun BrowserMenu(browser: Browser, files: Boolean) {
+private fun BrowserMenu(browser: Browser, files: Boolean, app: ((Int) -> Unit)? = null) {
     val context = LocalContext.current
     val engines = ENGINES.keys.map { CouiMenuItem(value = it, text = it, selected = it == browser.engine) }
     Menu(
@@ -2116,28 +2372,31 @@ private fun BrowserMenu(browser: Browser, files: Boolean) {
         expanded = browser.panel == "menu", onDismissRequest = { browser.panel = "" },
         items = listOfNotNull(
             menuItem("new", "New tab", R.drawable.ic_menu_add),
+            if (app == null) null else menuItem("app:0", "Downloads", R.drawable.ic_menu_code),
+            if (app == null) null else menuItem("app:1", "App settings", R.drawable.ic_menu_site),
             if (browser.incognito) null else menuItem("mark", if (browser.marked()) "Remove bookmark" else "Add bookmark",
                 if (browser.marked()) R.drawable.ic_menu_star_filled else R.drawable.ic_menu_star),
             if (browser.incognito) null else menuItem("history", "History", R.drawable.ic_menu_history),
             menuItem("reopen", "Reopen closed tab", R.drawable.ic_menu_reload, enabled = browser.closed.isNotEmpty()),
             if (browser.incognito) null else menuItem("private", "Private window", R.drawable.ic_menu_site),
-            if (browser.incognito) null else CouiMenuItem(value = "more", text = "More", icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
+            if (browser.incognito) null else CouiMenuItem(value = "more", text = tr("More"), icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
                 children = listOf(
-                    CouiMenuItem(value = "home", text = "Set as homepage"),
-                    CouiMenuItem(value = "homereset", text = "Default homepage"),
-                    CouiMenuItem(value = "export", text = "Export bookmarks and history"),
-                    CouiMenuItem(value = "import", text = "Import backup"),
-                    CouiMenuItem(value = "sites", text = "Site permissions"),
-                    CouiMenuItem(value = "permissions", text = "Reset site permissions"))),
+                    CouiMenuItem(value = "home", text = tr("Set as homepage")),
+                    CouiMenuItem(value = "homereset", text = tr("Default homepage")),
+                    CouiMenuItem(value = "export", text = tr("Export bookmarks and history")),
+                    CouiMenuItem(value = "import", text = tr("Import backup")),
+                    CouiMenuItem(value = "sites", text = tr("Site permissions")),
+                    CouiMenuItem(value = "permissions", text = tr("Reset site permissions")))),
             menuItem("desktop", "Desktop site", R.drawable.ic_menu_desktop, divider = true, checked = browser.desktop),
-            CouiMenuItem(value = "engine", text = "Search engine",
+            CouiMenuItem(value = "engine", text = tr("Search engine"),
                 icon = ImageVector.vectorResource(R.drawable.ic_menu_search), children = engines),
+            menuItem("find", "Find in page", R.drawable.ic_menu_search, enabled = browser.page.address != HOME_PAGE),
             menuItem("translate", "Translate page", R.drawable.ic_menu_site),
-            CouiMenuItem(value = "textsize", text = "Text size", icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
+            CouiMenuItem(value = "textsize", text = tr("Text size"), icon = ImageVector.vectorResource(R.drawable.ic_menu_code),
                 children = listOf(75, 100, 125, 150, 175).map {
                     CouiMenuItem(value = "zoom:$it", text = "$it%", selected = it == browser.zoom) }),
             menuItem("reload", "Reload", R.drawable.ic_menu_reload),
-            CouiMenuItem(value = "settings", text = "Settings", icon = CouiIcons.Outlined.Setting, dividerBefore = true)),
+            CouiMenuItem(value = "settings", text = tr("Settings"), icon = CouiIcons.Outlined.Setting, dividerBefore = true)),
         onItemClick = {
             when (it.value) {
                 "desktop" -> browser.toggle(it.value)
@@ -2148,8 +2407,10 @@ private fun BrowserMenu(browser: Browser, files: Boolean) {
                     browser.panel = ""
                     when (it.value) {
                         "new" -> browser.newTab()
+                        "app:0", "app:1" -> app?.invoke(it.value.substringAfter(':').toInt())
                         "mark" -> browser.toggleMark()
                         "reopen" -> browser.reopen()
+                        "find" -> browser.openFind()
                         "private" -> context.startActivity(Intent(context, PrivateActivity::class.java))
                         "home" -> browser.setHomePage(browser.page.address)
                         "homereset" -> browser.setHomePage("")
@@ -2171,10 +2432,10 @@ private fun BrowserMenu(browser: Browser, files: Boolean) {
 @Composable
 private fun WipeDialog(browser: Browser, close: () -> Unit) = Dialog(
     onDismissRequest = close,
-    title = "Delete browsing data?",
-    message = "History, cookies, site data and cache are deleted.",
-    confirmAction = CouiDialogAction("Delete", { close(); browser.clearData() }, style = CouiButtonStyle.Primary),
-    dismissAction = CouiDialogAction("Cancel", close)
+    title = tr("Delete browsing data?"),
+    message = tr("History, cookies, site data and cache are deleted."),
+    confirmAction = CouiDialogAction(tr("Delete"), { close(); browser.clearData() }, style = CouiButtonStyle.Primary),
+    dismissAction = CouiDialogAction(tr("Cancel"), close)
 )
 
 @Composable
@@ -2193,7 +2454,7 @@ private fun PanelSearch(query: String, onChange: (String) -> Unit, placeholder: 
 
 /** History and filters, each a page of its own. */
 @Composable
-private fun Panel(browser: Browser, modifier: Modifier) {
+private fun Panel(browser: Browser, modifier: Modifier, atBottom: Boolean, moveBar: (Boolean) -> Unit) {
     val context = LocalContext.current
     val accent = CouiTheme.colorScheme.accent
     val faint = CouiTheme.colorScheme.onSurfaceVariant
@@ -2209,7 +2470,7 @@ private fun Panel(browser: Browser, modifier: Modifier) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             BackButton { browser.panel = "" }
-            Label(browser.panel.replaceFirstChar { it.uppercase() },
+            Label(tr(browser.panel.replaceFirstChar { it.uppercase() }),
                 Modifier.weight(1f).padding(start = 16.dp), size = 22)
             if (browser.panel == "history") Box {
                 HeaderButton({ menu = true }) { MenuDots() }
@@ -2235,42 +2496,50 @@ private fun Panel(browser: Browser, modifier: Modifier) {
                 fun Rows(title: String, rows: List<Pair<String, () -> Unit>>) = Group(title = title) {
                     rows.forEachIndexed { i, (name, tap) ->
                         if (i > 0) Divider()
-                        Item(onClick = tap) { Label(name) }
+                        Item(onClick = tap) { Label(tr(name)) }
                     }
                 }
 
-                Rows("This page", listOfNotNull<Pair<String, () -> Unit>>(
+                // a private window keeps no searches and has no bottom bar
+                if (!browser.incognito) Group(title = tr("Search")) {
+                    val ui = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
+                    var noRecent by remember { mutableStateOf(browser.recentOff()) }
+                    Item(summary = { Label(tr("Address bar under the web page"), size = 13, color = faint) },
+                        trailing = { Switch(checked = atBottom, onCheckedChange = moveBar) }
+                    ) { Label(tr("Bottom search bar")) }
+                    Divider()
+                    Item(summary = { Label(tr("New history is not saved, recent searches are hidden"), size = 13, color = faint) },
+                        trailing = {
+                            Switch(checked = noRecent, onCheckedChange = {
+                                noRecent = it
+                                ui.edit().putBoolean("no_recent", it).apply()
+                            })
+                        }
+                    ) { Label(tr("Pause history and searches")) }
+                }
+                val here = listOfNotNull<Pair<String, () -> Unit>>(
                     if (browser.page.web.canGoForward()) "Forward" to { onPage { browser.forward() } } else null,
-                    "Find in page" to { onPage { browser.openFind() } },
-                    "Share page" to {
-                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
-                            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, browser.page.address), null))
-                    },
-                    "Save page" to { onPage { browser.savePage() } },
-                    "Print" to { onPage { browser.printPage() } },
-                    if (browser.page.found.isNotEmpty()) "Downloads on this page" to { onPage { browser.open = true } } else null,
-                    "Console" to { browser.panel = "console" }))
+                    if (browser.page.found.isNotEmpty()) "Downloads on this page" to { onPage { browser.open = true } } else null)
+                if (here.isNotEmpty()) Rows("This page", here)
                 if (!browser.incognito) Rows("Library", listOf("Bookmarks" to { browser.panel = "bookmarks" }))
-                Group(title = "Privacy") {
+                Group(title = tr("Privacy")) {
                     listOf(Triple("ads", "Ad blocker", browser.blockAds), Triple("popups", "Pop-up blocker", browser.popups),
                         Triple("js", "JavaScript", browser.scripts)
                     ).forEach { (key, name, on) ->
-                        Item(trailing = { Switch(checked = on, onCheckedChange = { browser.toggle(key) }) }) { Label(name) }
+                        Item(trailing = { Switch(checked = on, onCheckedChange = { browser.toggle(key) }) }) { Label(tr(name)) }
                         Divider()
                     }
                     Item(trailing = { Switch(checked = !browser.siteAllowed(), onCheckedChange = { browser.toggleSite() }) }) {
-                        Label("Block ads on this site")
+                        Label(tr("Block ads on this site"))
                     }
                 }
-                Rows("More", listOfNotNull<Pair<String, () -> Unit>>(
-                    if (browser.incognito) null else "Filters" to { browser.panel = "filters" },
-                    "Delete browsing data" to { wipe = true }))
+                if (!browser.incognito) Rows("More", listOf("Filters" to { browser.panel = "filters" }))
             } else if (browser.panel == "filters") {
                 Group {
                     Item(onClick = {
-                        Toast.makeText(context, "Updating filters", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, tr("Updating filters"), Toast.LENGTH_SHORT).show()
                         AdBlock.refresh(true)
-                    }) { Label("Update all filters now", color = accent) }
+                    }) { Label(tr("Update all filters now"), color = accent) }
                 }
                 Group {
                     AdBlock.PRESETS.forEachIndexed { i, p ->
@@ -2282,20 +2551,20 @@ private fun Panel(browser: Browser, modifier: Modifier) {
                             "App promos" -> "Hides \"open in app\" banners"
                             else -> null
                         }
-                        Item(summary = about?.let { text -> { Label(text, size = 13, color = faint) } }, trailing = {
+                        Item(summary = about?.let { text -> { Label(tr(text), size = 13, color = faint) } }, trailing = {
                             Switch(checked = active, onCheckedChange = { AdBlock.toggle(p); version++ })
-                        }) { Label(p.name) }
+                        }) { Label(tr(p.name)) }
                     }
                 }
             } else if (browser.panel == "permissions") {
                 val all = remember(browser.permissionChange) { browser.permissions() }
-                if (all.isEmpty()) Label("No saved permissions", Modifier.padding(32.dp), color = faint)
+                if (all.isEmpty()) Label(tr("No saved permissions"), Modifier.padding(32.dp), color = faint)
                 else Group {
                     all.forEachIndexed { i, (key, origin, what, allowed) ->
                         if (i > 0) Divider()
                         Item(
                             onClick = { browser.setPermission(key as String, !(allowed as Boolean)) },
-                            summary = { Label("$what: " + if (allowed as Boolean) "Allowed" else "Blocked", size = 13, color = faint) },
+                            summary = { Label("$what: " + if (allowed as Boolean) tr("Allowed") else tr("Blocked"), size = 13, color = faint) },
                             trailing = {
                                 Label("✕", Modifier.clickable { browser.setPermission(key as String, null) }
                                     .semantics { contentDescription = "Forget permission" }.padding(10.dp), color = faint)
@@ -2303,26 +2572,13 @@ private fun Panel(browser: Browser, modifier: Modifier) {
                         ) { Label(origin as String) }
                     }
                 }
-            } else if (browser.panel == "console") {
-                val lines = browser.page.console
-                if (lines.isEmpty()) Label("No messages", Modifier.padding(32.dp), color = faint)
-                else {
-                    Group {
-                        Item(onClick = {
-                            context.getSystemService(ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText("console", lines.joinToString("\n")))
-                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                        }) { Label("Copy all", color = accent) }
-                    }
-                    Group { lines.forEach { Label(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), size = 12, lines = 8) } }
-                }
             } else if (browser.panel == "bookmarks") {
-                PanelSearch(query, { query = it }, "Search bookmarks")
+                PanelSearch(query, { query = it }, tr("Search bookmarks"))
                 val found = browser.marks.filter { "${it.title} ${it.url}".contains(query, ignoreCase = true) }
                 if (found.isEmpty()) Column(Modifier.fillMaxWidth().padding(top = 96.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Label(if (query.isEmpty()) "No bookmarks" else "No matches", size = 18, color = faint)
-                    if (query.isEmpty()) Label("Saved pages show up here", Modifier.padding(top = 6.dp), size = 13, color = faint)
+                    Label(if (query.isEmpty()) tr("No bookmarks") else tr("No matches"), size = 18, color = faint)
+                    if (query.isEmpty()) Label(tr("Saved pages show up here"), Modifier.padding(top = 6.dp), size = 13, color = faint)
                 }
                 else Group {
                     found.forEachIndexed { i, mark ->
@@ -2332,7 +2588,7 @@ private fun Panel(browser: Browser, modifier: Modifier) {
                             summary = { Label(Uri.parse(mark.url).host.orEmpty(), size = 13, color = faint) },
                             trailing = {
                                 Row {
-                                    Label("Edit", Modifier.clickable { browser.editing = mark }.padding(10.dp), size = 14, color = accent)
+                                    Label(tr("Edit"), Modifier.clickable { browser.editing = mark }.padding(10.dp), size = 14, color = accent)
                                     Label("✕", Modifier.clickable { browser.removeMark(mark) }
                                         .semantics { contentDescription = "Remove bookmark" }.padding(10.dp), color = faint)
                                 }
@@ -2343,14 +2599,14 @@ private fun Panel(browser: Browser, modifier: Modifier) {
             } else {
                 val shown = browser.history.filter { "${it.title} ${it.url}".contains(query, ignoreCase = true) }
                     .distinctBy { it.key }
-                if (searching) PanelSearch(query, { query = it }, "Search history")
-                if (shown.isEmpty()) Label("No history", Modifier.padding(32.dp), color = faint)
+                if (searching) PanelSearch(query, { query = it }, tr("Search history"))
+                if (shown.isEmpty()) Label(tr("No history"), Modifier.padding(32.dp), color = faint)
                 val today = LocalDate.now()
                 shown.groupBy { it.day }.forEach { (day, visits) ->
                     val name = when (day) {
-                        null -> "Earlier"
-                        today -> "Today"
-                        today.minusDays(1) -> "Yesterday"
+                        null -> tr("Earlier")
+                        today -> tr("Today")
+                        today.minusDays(1) -> tr("Yesterday")
                         else -> day.format(DateTimeFormatter.ofPattern("d MMMM yyyy"))
                     }
                     Group(title = name) {

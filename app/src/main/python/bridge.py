@@ -406,6 +406,11 @@ def expand(link):
     return json.dumps(web.expand(web.find_url(link, unmix=False)))
 
 
+def expand_details(link):
+    """The same, with each video's title and length for the selection page."""
+    return json.dumps(web.expand(web.find_url(link, unmix=False), details=True))
+
+
 def _going():
     """Running links that have not been told to stop, oldest first."""
     return [link for link, me in _running.items() if not me["stopping"]]

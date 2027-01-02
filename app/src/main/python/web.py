@@ -122,7 +122,17 @@ MOST = 100      # items taken from one playlist
 MIX = 25        # a Mix never really ends
 
 
-def expand(url):
+def _row(entry):
+    return {"url": entry["url"] + "#max=720", "id": entry.get("id") or "",
+            "title": entry.get("title") or "", "seconds": int(entry.get("duration") or 0)}
+
+
+def _rows(rows, details):
+    """The rows for the selection page, or only their links."""
+    return rows if details else [r["url"] for r in rows]
+
+
+def expand(url, details=False):
     """The links of everything behind one link: a YouTube playlist or an Instagram post.
     A link with nothing more in it comes back alone."""
     listed = parse_qs(urlparse(url).query).get("list", [""])[0]
@@ -133,24 +143,24 @@ def expand(url):
         options.update(extract_flat="in_playlist", noplaylist=False, playlistend=MIX)
         with yt_dlp.YoutubeDL(options) as y:
             info = y.extract_info(f"https://www.youtube.com/watch?v={seed}&list={listed}", download=False)
-        links = [e["url"] + "#max=720" for e in info.get("entries") or [] if e and e.get("url")]
-        return links[:MIX] or [video + "#max=720"]
+        links = [_row(e) for e in info.get("entries") or [] if e and e.get("url")]
+        return _rows(links[:MIX] or [{"url": video + "#max=720"}], details)
     if _youtube(url) and listed:
         options["extract_flat"] = "in_playlist"
         with yt_dlp.YoutubeDL(options) as y:
             info = y.extract_info("https://www.youtube.com/playlist?list=" + listed, download=False)
-        links = [e["url"] + "#max=720" for e in info.get("entries") or [] if e and e.get("url")]
+        links = [_row(e) for e in info.get("entries") or [] if e and e.get("url")]
         if not links:
             raise ValueError("No videos were found in this playlist.")
-        return links[:MOST]
+        return _rows(links[:MOST], details)
     if _is_site(url, "instagram.com"):
         try:
             count = len(list(_extract(options, url).get("entries") or []))
         except yt_dlp.utils.DownloadError:
-            return [url]                # the download itself has another way to try
+            return _rows([{"url": url}], details)  # the download itself has another way to try
         if count > 1:
-            return [f"{url.split('#')[0]}#item={n}" for n in range(1, count + 1)]
-    return [url]
+            return _rows([{"url": f"{url.split('#')[0]}#item={n}"} for n in range(1, count + 1)], details)
+    return _rows([{"url": url}], details)
 
 
 def _mark(url):
@@ -212,11 +222,45 @@ def choices(formats):
 AUDIO = -2          # the "quality" that means sound only
 
 
-def audio_only(formats):
-    """The best M4A sound file, or None."""
-    found = [f for f in formats if determine_protocol(f) in ("http", "https", "http_dash_segments")
-             and f.get("vcodec") == "none" and f.get("ext") == "m4a" and str(f.get("acodec")).startswith("mp4a")]
-    return max(found, key=lambda f: f.get("abr") or f.get("tbr") or 0) if found else None
+def is_audio(quality):
+    """-2 is the best sound; -128 and the like ask for that many kbps."""
+    return quality == AUDIO or quality <= -16
+
+
+def sounds(formats):
+    """{kbps: the sound file to fetch}: every M4A quality, and the best Opus one."""
+    direct = [f for f in formats if determine_protocol(f) in ("http", "https", "http_dash_segments")
+              and f.get("vcodec") == "none"]
+    found = [f for f in direct if f.get("ext") == "m4a" and str(f.get("acodec")).startswith("mp4a")]
+    result = {}
+    # later ones win: the original language, without volume levelling, then the higher bitrate
+    for f in sorted(found, key=lambda f: (f.get("language_preference") or 0,
+                                          "drc" not in str(f.get("format_id")), f.get("abr") or f.get("tbr") or 0)):
+        rate = f.get("abr") or f.get("tbr") or 0
+        # sites report 129.5 for what is a 128 kbps file
+        kbps = next((k for k in (48, 64, 96, 128, 160, 192, 256, 320) if abs(rate - k) <= k * 0.05), round(rate))
+        result[kbps] = f
+    opus = [f for f in direct if f.get("ext") == "webm" and f.get("acodec") == "opus"]
+    # only beside M4A files: "Audio only" on its own still means M4A
+    if result and opus:
+        best = max(opus, key=lambda f: (f.get("language_preference") or 0,
+                                        "drc" not in str(f.get("format_id")), f.get("abr") or f.get("tbr") or 0))
+        kbps = round(best.get("abr") or best.get("tbr") or 0)
+        kbps = next((k for k in (160,) if abs(kbps - k) <= k * 0.07), kbps)
+        while kbps in result:           # never take the place of an M4A file
+            kbps += 1
+        if kbps >= 16:
+            result[kbps] = best
+    return result
+
+
+def audio_only(formats, quality=AUDIO):
+    """The sound file of this quality (AUDIO: the best M4A one), or None."""
+    found = sounds(formats)
+    if quality == AUDIO:
+        m4a = [k for k in found if found[k].get("ext") == "m4a"]
+        return found[max(m4a)] if m4a else None
+    return found.get(-quality)
 
 
 def with_sound(formats):
@@ -227,8 +271,8 @@ def with_sound(formats):
 
 
 def _pick(formats, quality):
-    if quality == AUDIO:
-        sound = audio_only(formats) or with_sound(formats)
+    if is_audio(quality):
+        sound = audio_only(formats, quality) or (with_sound(formats) if quality == AUDIO else None)
         return (sound,) if sound else None
     return choices(formats).get(quality)
 
@@ -362,7 +406,9 @@ def qualities(url):
         why = "\n".join([f"Formats: {seen}", *dict.fromkeys(log.lines)])[:900]
     sound = audio_only(info.get("formats") or [])
     # without a separate sound file the video is fetched first, so its size says nothing
-    audio = {"size": _size(sound)} if sound else {"size": 0} if with_sound(info.get("formats") or []) else None
+    rates = sounds(info.get("formats") or [])
+    audio = {"size": _size(sound), "list": [{"kbps": k, "ext": rates[k].get("ext"), "size": _size(rates[k])}
+                                            for k in sorted(rates, reverse=True) if k]} if sound else {"size": 0} if with_sound(info.get("formats") or []) else None
     return {"title": info.get("title") or url, "thumbs": thumbs[:8], "why": why,
             "audio": audio,
             "list": [{"p": p, "size": sum(map(_size, found[p])) if all(map(_size, found[p])) else 0}
@@ -487,7 +533,7 @@ class Download:
                     break
                 info = y.extract_info(info["url"], download=False, process=False)
         info = _entry(info, self.url, item)
-        if most and self.quality != AUDIO:      # from a playlist: the best quality up to this one
+        if most and not is_audio(self.quality):      # from a playlist: the best quality up to this one
             found = choices(info.get("formats") or [])
             if found:
                 self.quality = max((p for p in found if p <= most), default=min(found))
@@ -496,14 +542,17 @@ class Download:
             picked = _pick(info.get("formats") or [], self.quality)
             if not picked:
                 raise ValueError(self._gone())
-            if self.quality != AUDIO:
+            if not is_audio(self.quality):
                 stem += f" {self.quality}p"
+            elif self.quality != AUDIO:
+                stem += f" {-self.quality}kbps"
         # Reddit keeps video and sound apart, so they are fetched separately and joined
         if not self.quality and (reddit or host == "instagram.com" or host.endswith(".instagram.com")):
             picked = instagram_hd(info.get("formats") or [], prefer_ready=not reddit)    # Reddit: always join
         if picked and _youtube(self.url):
             try:
-                return self._run_ranges(info, picked, stem)
+                path = self._run_ranges(info, picked, stem)
+                return self._to_opus() if is_audio(self.quality) and path.endswith(".webm") else path
             except ranges.Refused:
                 # the quick answer's addresses were refused: ask the usual way and let yt-dlp download
                 self._drop_parts()
@@ -512,7 +561,7 @@ class Download:
                 if not picked:
                     raise ValueError(self._gone())
                 self.path, self.files, self.expected = "", {}, 0
-        if self.quality == AUDIO and picked[0].get("vcodec") != "none":
+        if is_audio(self.quality) and picked[0].get("vcodec") != "none":
             return self._run_extract(dict(info), picked, stem)
         if picked and len(picked) == 2:
             self._run_pair(dict(info), picked, stem)
@@ -522,6 +571,8 @@ class Download:
                 y.process_ie_result(info, download=True)
         if not self.path:
             raise ValueError("No downloadable video was found at this link.")
+        if is_audio(self.quality) and self.path.endswith(".webm"):
+            return self._to_opus()
         return self.path
 
     def _run_extract(self, info, picked, stem):
@@ -541,8 +592,20 @@ class Download:
         self.size = self.received = os.path.getsize(final)
         return final
 
+    def _to_opus(self):
+        """Opus arrives in a WebM file, which players take for a video, so it moves into an Ogg one."""
+        from com.wajahatnaeem.Swiftlet import Muxer
+        webm = self.path
+        final = webm[:-len(".webm")] + ".opus"
+        Muxer.extract(webm, final)
+        os.remove(webm)
+        self.path = final
+        self.size = self.received = os.path.getsize(final)
+        return final
+
     def _gone(self):
-        what = "Audio only" if self.quality == AUDIO else f"{self.quality}p"
+        what = ("Audio only" if self.quality == AUDIO else f"{-self.quality} kbps audio" if is_audio(self.quality)
+                else f"{self.quality}p")
         return f"{what} is no longer offered. Tap Download to choose again."
 
     def _drop_parts(self):

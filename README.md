@@ -19,7 +19,7 @@ An Android downloader for videos and photos from YouTube, Instagram, Facebook, T
 - Ad blocker (the adblock-rust engine) with switchable filter lists for ads and trackers, cookie notices and app promos, plus a pop-up blocker
 - Translate page, with an optional always-translate setting
 - Download button on video and post pages of social apps that opens the quality choice over the page, plus a list of the files found on other pages
-- YouTube playlists: a button on each playlist video, and whole playlist or Mix download at 720p or 360p (not in the private window)
+- YouTube playlists: choose videos from a playlist or Mix, then download them as audio or 144p to 1080p video (not in the private window)
 - Find in page, text size, save page, print, console and a JavaScript switch
 - Homepage, site permissions, and export or import of bookmarks and history
 - Desktop site, full screen video, file upload and delete browsing data

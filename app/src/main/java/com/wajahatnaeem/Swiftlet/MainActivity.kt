@@ -276,7 +276,7 @@ open class MainActivity : ComponentActivity() {
                                 .navigationBarsPadding().padding(top = 16.dp, bottom = 40.dp)
                         ) {
                             VideoCard(video, enabled = true) { downloadShared(shared, it); finish() }
-                            Action("Cancel", primary = false, color = CouiDialogDefaults.colors(CouiTheme.isDark).destructive) { finish() }
+                            Action(tr("Cancel"), primary = false, color = CouiDialogDefaults.colors(CouiTheme.isDark).destructive) { finish() }
                         }
                     }
                 }
@@ -310,6 +310,7 @@ open class MainActivity : ComponentActivity() {
         var connections by remember { mutableIntStateOf(listOf(16, 8, 4, 1).first { it <= prefs.getInt("connections", 4).coerceAtLeast(1) }) }
         var split by remember { mutableIntStateOf(prefs.getInt("split", 4)) }
         var verify by remember { mutableStateOf(prefs.getBoolean("verify", true)) }
+        var bottomAddress by remember { mutableStateOf(prefs.getBoolean("bottom_bar", false)) }
         var signedIn by remember { mutableStateOf<Boolean?>(null) }
         var status by remember { mutableStateOf(JSONObject()) }
         var history by remember { mutableStateOf(JSONArray()) }
@@ -332,7 +333,7 @@ open class MainActivity : ComponentActivity() {
         var ranging by remember { mutableStateOf<MatchResult?>(null) }
         var allOn by remember { mutableStateOf(prefs.getBoolean("all", false)) }     // Grab all
         // The web page video waiting for a choice in the sheet
-        var whole by remember { mutableStateOf<List<String>?>(null) }     // a playlist waiting for its quality
+        var whole by remember { mutableStateOf<List<JSONObject>?>(null) }     // a playlist waiting for a selection
         var choices by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }     // with the link asked for
         var card by remember(link) { mutableStateOf<JSONObject?>(null) }     // Home: the video in the field
 
@@ -388,29 +389,29 @@ open class MainActivity : ComponentActivity() {
         }
         if (askLive) Dialog(
             onDismissRequest = { answered() },
-            title = "Turn on Live Alerts",
-            message = "See download progress on the status bar without opening Swiftlet. Turn on Live Alerts or Live Updates on the next screen.",
-            confirmAction = CouiDialogAction("Turn on", {
+            title = tr("Turn on Live Alerts"),
+            message = tr("See download progress on the status bar without opening Swiftlet. Turn on Live Alerts or Live Updates on the next screen."),
+            confirmAction = CouiDialogAction(tr("Turn on"), {
                 answered()
                 openLiveSettings()
             }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Not now", { answered() })
+            dismissAction = CouiDialogAction(tr("Not now"), { answered() })
         )
         if (confirmClear) Dialog(
             onDismissRequest = { confirmClear = false },
-            title = "Clear history?",
-            message = "Failed downloads and their unfinished files are deleted. Paused downloads are kept. Finished files stay on your phone.",
-            confirmAction = CouiDialogAction("Clear", {
+            title = tr("Clear history?"),
+            message = tr("Failed downloads and their unfinished files are deleted. Paused downloads are kept. Finished files stay on your phone."),
+            confirmAction = CouiDialogAction(tr("Clear"), {
                 confirmClear = false
                 py { bridge(this@MainActivity).callAttr("clear_history") }
             }, style = CouiButtonStyle.Primary),
-            dismissAction = CouiDialogAction("Cancel", { confirmClear = false })
+            dismissAction = CouiDialogAction(tr("Cancel"), { confirmClear = false })
         )
         if (deleting.isNotEmpty()) Dialog(
             onDismissRequest = { deleting = emptySet() },
-            title = if (deleting.size == 1) "Delete this download?" else "Delete ${deleting.size} downloads?",
-            message = "The files are removed from your phone. This cannot be undone.",
-            confirmAction = CouiDialogAction("Delete", {
+            title = if (deleting.size == 1) tr("Delete this download?") else tr("Delete %d downloads?").format(deleting.size),
+            message = tr("The files are removed from your phone. This cannot be undone."),
+            confirmAction = CouiDialogAction(tr("Delete"), {
                 val links = deleting
                 deleting = emptySet()
                 marked = emptySet()
@@ -419,7 +420,7 @@ open class MainActivity : ComponentActivity() {
                 // Filled pill with red text, like the delete dialog in the ColorOS gallery
                 colors = CouiButtonDefaults.secondaryColors().copy(
                     content = CouiDialogDefaults.colors(CouiTheme.isDark).destructive)),
-            dismissAction = CouiDialogAction("Cancel", { deleting = emptySet() },
+            dismissAction = CouiDialogAction(tr("Cancel"), { deleting = emptySet() },
                 colors = CouiButtonDefaults.secondaryColors())
         )
         fun start(url: String, quality: Int) {
@@ -428,16 +429,14 @@ open class MainActivity : ComponentActivity() {
                     .putExtra("link", url).putExtra("connections", connections).putExtra("split", split)
                     .putExtra("verify", verify).putExtra("sha", "").putExtra("quality", quality).putExtra("limit", limit)
             )
-            askBackground()
         }
-        fun startAll(urls: List<String>) {
+        fun startAll(urls: List<String>, quality: Int = 0) {
             startForegroundService(
                 Intent(this@MainActivity, DownloadService::class.java)
                     .putStringArrayListExtra("links", ArrayList(urls))
                     .putExtra("connections", connections).putExtra("split", split)
-                    .putExtra("verify", verify).putExtra("sha", "").putExtra("quality", 0).putExtra("limit", limit)
+                    .putExtra("verify", verify).putExtra("sha", "").putExtra("quality", quality).putExtra("limit", limit)
             )
-            askBackground()
         }
         // Only something to choose is shown; without that the download just starts
         suspend fun offer(url: String, show: (JSONObject) -> Unit) {
@@ -462,19 +461,19 @@ open class MainActivity : ComponentActivity() {
             Dialog(
                 onDismissRequest = { selected = null },
                 title = jobs.optJSONObject(url)?.optString("name")?.ifEmpty { null } ?: h.optString("name"),
-                message = if (active) "Cancel download deletes the unfinished file."
+                message = if (active) tr("Cancel download deletes the unfinished file.")
                     else "${amount(h.optLong("size"))} · ${h.optString("status")}" + if (note.isEmpty()) "" else "\n$note",
-                neutralAction = CouiDialogAction(if (active) "Pause" else "Resume", {
+                neutralAction = CouiDialogAction(if (active) tr("Pause") else tr("Resume"), {
                     selected = null
                     if (active) py { bridge(this@MainActivity).callAttr("pause", url) }
                     else start(url, h.optInt("quality"))
                 }, enabled = active || signedIn == true || !needsLogin, style = CouiButtonStyle.Primary),
-                confirmAction = CouiDialogAction(if (active) "Cancel download" else "Delete", {
+                confirmAction = CouiDialogAction(if (active) tr("Cancel download") else tr("Delete"), {
                     selected = null
                     py { bridge(this@MainActivity).callAttr("cancel", url) }
                 }, colors = CouiButtonDefaults.secondaryColors().copy(
                     content = CouiDialogDefaults.colors(CouiTheme.isDark).destructive)),
-                dismissAction = CouiDialogAction("Close", { selected = null })
+                dismissAction = CouiDialogAction(tr("Close"), { selected = null })
             )
         }
         BackHandler(proxyPage) { proxyPage = false; error = "" }
@@ -483,7 +482,7 @@ open class MainActivity : ComponentActivity() {
         BackHandler(downloadPage) { downloadPage = false; error = "" }
         BackHandler(legalPage != null) { legalPage = null }
         BackHandler(marked.isNotEmpty()) { marked = emptySet() }
-        Scaffold(bottomBar = { if (!((proxyPage || telegramPage || downloadPage || legalPage != null) && tab != 2) && !(tab == 2 && (browser?.panel in listOf("tabs", "history", "filters", "bookmarks", "permissions", "console", "settings") || browser?.barHidden == true))) Tabs(tab) { tab = it; error = ""; marked = emptySet() } }) { pad ->
+        Scaffold(bottomBar = { if (browser?.floating != true && !((proxyPage || telegramPage || downloadPage || legalPage != null) && tab != 2) && !(tab == 2 && (browser?.panel in listOf("tabs", "history", "filters", "bookmarks", "permissions", "settings") || browser?.barHidden == true)) && !(tab == 2 && bottomAddress && theBrowser().page.address != HOME_PAGE)) Tabs(tab) { tab = it; error = ""; marked = emptySet() } }) { pad ->
             if (tab == 2) {
                 val light = CouiTheme.contentColor.luminance() < 0.5f
                 fun topColor() = browser?.takeIf { it.panel == "" || it.panel == "menu" }?.page
@@ -496,7 +495,7 @@ open class MainActivity : ComponentActivity() {
                     download = { start(it, 0) },
                     youtube = { url ->                    // the sheet opens over the page
                         fun say(text: String) = Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show()
-                        say("Checking...")
+                        say(tr("Checking..."))
                         scope.launch {
                             try {
                                 withContext(Dispatchers.IO) { offer(url) { choices = url to it } }
@@ -507,19 +506,22 @@ open class MainActivity : ComponentActivity() {
                     },
                     playlist = { url ->
                         fun say(text: String) = Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show()
-                        say("Reading playlist...")
+                        say(tr("Reading playlist..."))
                         scope.launch {
                             try {
                                 whole = withContext(Dispatchers.IO) {
-                                    val found = JSONArray(bridge(this@MainActivity).callAttr("expand", url).toString())
-                                    (0 until found.length()).map { found.getString(it) }
+                                    val found = JSONArray(bridge(this@MainActivity).callAttr("expand_details", url).toString())
+                                    (0 until found.length()).map { found.getJSONObject(it) }
                                 }
                             } catch (e: Exception) {
                                 say(e.message ?: e.javaClass.simpleName)
                             }
                         }
                     },
-                    exit = { tab = 0 }
+                    exit = { tab = 0 },
+                    atBottom = bottomAddress,
+                    moveBar = { bottomAddress = it; prefs.edit().putBoolean("bottom_bar", it).apply() },
+                    app = { tab = it; error = ""; marked = emptySet() }
                 )
                 return@Scaffold
             }
@@ -531,7 +533,7 @@ open class MainActivity : ComponentActivity() {
                     return@Column
                 }
                 if (proxyPage) {
-                    PageHeader("Proxy") { proxyPage = false; error = "" }
+                    PageHeader(tr("Proxy")) { proxyPage = false; error = "" }
                     if (error.isNotEmpty()) Note(error)
                     Proxy(working, ::py) { signedIn = null }
                     return@Column
@@ -542,35 +544,35 @@ open class MainActivity : ComponentActivity() {
                     return@Column
                 }
                 if (telegramPage) {
-                    PageHeader("Telegram") { telegramPage = false; error = "" }
+                    PageHeader(tr("Telegram")) { telegramPage = false; error = "" }
                     if (error.isNotEmpty()) Note(error)
-                    if (signedIn == null) Note("Connecting to Telegram. If this takes long, check your VPN or proxy.")
+                    if (signedIn == null) Note(tr("Connecting to Telegram. If this takes long, check your VPN or proxy."))
                     if (signedIn == false) Login(working, ::py) { signedIn = true }
                     if (signedIn != true) Action("Try demo", primary = false) { demo = true }
-                    if (signedIn == true) Group(title = "Account") {
+                    if (signedIn == true) Group(title = tr("Account")) {
                         Item(
-                            summary = { Summary("Signed in") },
+                            summary = { Summary(tr("Signed in")) },
                             onClick = { py { bridge(this@MainActivity).callAttr("logout"); signedIn = false } }
-                        ) { Title("Log out") }
+                        ) { Title(tr("Log out")) }
                     }
-                    Group(title = "Download") {
+                    Group(title = tr("Download")) {
                         Item(
-                            summary = { Summary("Telegram SHA-256 check") },
+                            summary = { Summary(tr("Telegram SHA-256 check")) },
                             trailing = {
                                 Switch(checked = verify, onCheckedChange = {
                                     verify = it
                                     prefs.edit().putBoolean("verify", it).apply()
                                 })
                             }
-                        ) { Title("Verify file") }
+                        ) { Title(tr("Verify file")) }
                     }
                     return@Column
                 }
                 if (downloadPage) {
-                    PageHeader("Downloads") { downloadPage = false; error = "" }
+                    PageHeader(tr("Downloads")) { downloadPage = false; error = "" }
                     if (error.isNotEmpty()) Note(error)
-                    Group(title = "Speed") {
-                        DropdownRow("Simultaneous downloads", limit, listOf(1, 2, 3, 4), "") {
+                    Group(title = tr("Speed")) {
+                        DropdownRow(tr("Simultaneous downloads"), limit, listOf(1, 2, 3, 4), "") {
                             limit = it
                             prefs.edit().putInt("limit", it).apply()
                             py { bridge(this@MainActivity).callAttr("set_limit", it) }
@@ -581,7 +583,7 @@ open class MainActivity : ComponentActivity() {
                             prefs.edit().putInt("connections", it).apply()
                         }
                         Divider()
-                        DropdownRow("Min split size", split, listOf(4, 8, 16, 32, 64, 128, 256, 512), "M") {
+                        DropdownRow(tr("Min split size"), split, listOf(4, 8, 16, 32, 64, 128, 256, 512), "M") {
                             split = it
                             prefs.edit().putInt("split", it).apply()
                         }
@@ -599,8 +601,8 @@ open class MainActivity : ComponentActivity() {
                             color = CouiTheme.contentColor
                         )
                     )
-                    HeaderAction("Delete", CouiDialogDefaults.colors(CouiTheme.isDark).destructive) { deleting = marked }
-                    HeaderAction("Cancel", CouiTheme.contentColor) { marked = emptySet() }
+                    HeaderAction(tr("Delete"), CouiDialogDefaults.colors(CouiTheme.isDark).destructive) { deleting = marked }
+                    HeaderAction(tr("Cancel"), CouiTheme.contentColor) { marked = emptySet() }
                 } else if (tab == 0) {
                     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp)) {
                         BasicText(
@@ -611,7 +613,7 @@ open class MainActivity : ComponentActivity() {
                             )
                         )
                         BasicText(
-                            "All-in-one video & file downloader",
+                            tr("All-in-one video & file downloader"),
                             style = rememberCouiTextStyle(CouiTextKind.ItemTitle).copy(
                                 fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal,
                                 color = CouiTheme.colorScheme.onSurfaceVariant
@@ -621,7 +623,7 @@ open class MainActivity : ComponentActivity() {
                 } else {
                     // Same compact large title as OnePlus Updater
                     BasicText(
-                        "Settings",
+                        tr("Settings"),
                         modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 8.dp),
                         style = rememberCouiTextStyle(CouiTextKind.ItemTitle).copy(
                             fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold,
@@ -634,7 +636,7 @@ open class MainActivity : ComponentActivity() {
                     Group {
                         TextField(
                             value = link, onValueChange = { link = it }, modifier = Modifier.fillMaxWidth(),
-                            placeholder = "File link",
+                            placeholder = tr("File link"),
                             trailing = { PasteOrClear(link) { link = it } }
                         )
                     }
@@ -648,7 +650,7 @@ open class MainActivity : ComponentActivity() {
                     // Once the qualities are shown, their own button is the only Download
                     if (card == null) {
                         Action(
-                            if (working && !telegram) "Checking..." else "Download", below = 10.dp,
+                            if (working && !telegram) tr("Checking...") else tr("Download"), below = 10.dp,
                             enabled = !working && link.isNotBlank() && (signedIn == true || !telegram)
                         ) {
                             // Video sites show the card first; every other link downloads straight away
@@ -662,11 +664,11 @@ open class MainActivity : ComponentActivity() {
                                 .containsMatchIn(link)
                             if (many) {
                                 val asked = link
-                                val go: (List<String>) -> Unit = { startAll(it) }
+                                val go: (List<JSONObject>) -> Unit = { whole = it }
                                 py {
-                                    val found = JSONArray(bridge(this@MainActivity).callAttr("expand", asked).toString())
-                                    val urls = (0 until found.length()).map { found.getString(it) }
-                                    // a single video gets the card, several start together
+                                    val found = JSONArray(bridge(this@MainActivity).callAttr("expand_details", asked).toString())
+                                    val urls = (0 until found.length()).map { found.getJSONObject(it) }
+                                    // a single video gets the card, several are chosen on the selection page
                                     if (urls.size == 1) offer(asked.trim(), show)
                                     else withContext(Dispatchers.Main) { go(urls) }
                                 }
@@ -679,8 +681,8 @@ open class MainActivity : ComponentActivity() {
                     card?.let { video ->
                         VideoCard(video, enabled = true) { download(it); card = null }
                     }
-                    if (telegram && signedIn == null) Note("Connecting to Telegram. If this takes long, check your VPN or proxy.")
-                    if (signedIn == false) Note("Sign in from Settings to download Telegram links.")
+                    if (telegram && signedIn == null) Note(tr("Connecting to Telegram. If this takes long, check your VPN or proxy."))
+                    if (signedIn == false) Note(tr("Sign in from Settings to download Telegram links."))
                     val all = (0 until history.length()).map { history.getJSONObject(it) }
                     fun active(h: JSONObject) = h.optString("status") in listOf("paused", "failed", "downloading", "queued")
                     val groups = listOf(all, all.filter { active(it) }, all.filterNot { active(it) })
@@ -702,7 +704,7 @@ open class MainActivity : ComponentActivity() {
                                 contentAlignment = Alignment.Center
                             ) {
                                 BasicText(
-                                    "$label (${groups[n].size})", maxLines = 1, softWrap = false,
+                                    "${tr(label)} (${groups[n].size})", maxLines = 1, softWrap = false,
                                     style = rememberCouiTextStyle(CouiTextKind.ItemTitle).copy(
                                         fontSize = 14.sp,
                                         color = if (filter == n) Color.White else CouiTheme.contentColor
@@ -712,10 +714,10 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
                     if (history.length() > 0) WideGroup(
-                        title = "Downloads",
+                        title = tr("Downloads"),
                         headerActions = {
                             BasicText(
-                                text = "Clear", style = boldAction(),
+                                text = tr("Clear"), style = boldAction(),
                                 modifier = Modifier.clickable { confirmClear = true }.padding(start = 16.dp)
                             )
                         }
@@ -743,9 +745,9 @@ open class MainActivity : ComponentActivity() {
                             val state2 = when {
                                 speed != null -> rate(speed)
                                 job != null -> job.optString("phase").replaceFirstChar { it.uppercase() }
-                                waiting -> "Queued"
-                                !unfinished -> "Completed"
-                                state == "downloading" || state == "queued" -> "Paused"
+                                waiting -> tr("Queued")
+                                !unfinished -> tr("Completed")
+                                state == "downloading" || state == "queued" -> tr("Paused")
                                 else -> state.replaceFirstChar { it.uppercase() }
                             }
                             val times = when {
@@ -769,7 +771,7 @@ open class MainActivity : ComponentActivity() {
                                         unfinished -> selected = h
                                         saved == null -> link = url
                                         saved.isDirectory -> startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
-                                        !saved.isFile -> error = "File not found: it was moved or deleted."
+                                        !saved.isFile -> error = tr("File not found: it was moved or deleted.")
                                         else -> open(saved)
                                     }
                                 }),
@@ -813,7 +815,7 @@ open class MainActivity : ComponentActivity() {
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Image(
-                                                if (going) PauseIcon else PlayIcon, if (going) "Pause" else "Resume",
+                                                if (going) PauseIcon else PlayIcon, if (going) tr("Pause") else tr("Resume"),
                                                 Modifier.size(16.dp),
                                                 colorFilter = ColorFilter.tint(CouiTheme.contentColor.copy(alpha = if (enabled) 1f else 0.4f))
                                             )
@@ -827,7 +829,7 @@ open class MainActivity : ComponentActivity() {
                                             expanded = menu, onDismissRequest = { menu = false },
                                             items = listOfNotNull("Details", if (file != null) "Share" else null, "Copy link",
                                                 if (!unfinished) "Download again" else null, "Delete")
-                                                .map { CouiMenuItem(value = it, text = it) },
+                                                .map { CouiMenuItem(value = it, text = tr(it)) },
                                             onItemClick = {
                                                 menu = false
                                                 when (it.value) {
@@ -848,19 +850,19 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
                 } else {
-                    Group(title = "Appearance") {
+                    Group(title = tr("Appearance")) {
                         val names = listOf("System", "Light", "Dark")
-                        DropdownRow("Theme", themeMode, listOf(0, 1, 2), "", label = { names[it] },
+                        DropdownRow(tr("Theme"), themeMode, listOf(0, 1, 2), "", label = { tr(names[it]) },
                             image = ImageVector.vectorResource(        // sun or moon, whichever is showing
                                 if (themeMode == 2 || themeMode == 0 && androidx.compose.foundation.isSystemInDarkTheme())
                                     R.drawable.ic_moon else R.drawable.ic_sun),
-                            summary = "Light or dark look") {
+                            summary = tr("Light or dark look")) {
                             themeMode = it
                             applyNightMode()
                             prefs.edit().putInt("theme", it).apply()
                         }
                     }
-                    Group(title = "Settings") {
+                    Group(title = tr("Settings")) {
                         TelegramEntry(signedIn) { telegramPage = true; error = "" }
                         Divider()
                         ProxyEntry { proxyPage = true; error = "" }
@@ -869,11 +871,11 @@ open class MainActivity : ComponentActivity() {
                             downloadPage = true; error = ""
                         }
                     }
-                    Group(title = "Shared links") {
+                    Group(title = tr("Shared links")) {
                         var bubble by remember { mutableStateOf(prefs.getBoolean("bubble", false)) }
                         Item(
                             icon = { Icon(imageVector = FloatingIcon, contentDescription = null) },
-                            summary = { Summary("Shared links are checked while you keep browsing") },
+                            summary = { Summary(tr("Shared links are checked while you keep browsing")) },
                             trailing = {
                                 Switch(checked = bubble, onCheckedChange = {
                                     bubble = it
@@ -882,20 +884,20 @@ open class MainActivity : ComponentActivity() {
                                         Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                                 })
                             }
-                        ) { Title("Floating icon") }
+                        ) { Title(tr("Floating icon")) }
                         Divider()
                         Item(
                             icon = { Icon(imageVector = GrabIcon, contentDescription = null) },
-                            summary = { Summary("Everything behind a link, in one tap") },
+                            summary = { Summary(tr("Everything behind a link, in one tap")) },
                             trailing = {
                                 Switch(checked = allOn, onCheckedChange = {
                                     allOn = it
                                     prefs.edit().putBoolean("all", it).apply()
                                 })
                             }
-                        ) { Title("Grab all") }
+                        ) { Title(tr("Grab all")) }
                     }
-                    Group(title = "Support & About") {
+                    Group(title = tr("Support & About")) {
                         LinkRow("Report a problem", "Tell us what isn’t working", CouiIcons.Filled.Info, "$REPO/issues/new")
                         Divider()
                         NavRow("Privacy Policy", "How your data is handled", CouiIcons.Filled.PrivacyLock) { legalPage = PRIVACY }
@@ -905,17 +907,8 @@ open class MainActivity : ComponentActivity() {
                 }
             }
         }
-        whole?.let { urls ->
-            Dialog(
-                onDismissRequest = { whole = null },
-                title = "Download ${urls.size} videos",
-                message = "Choose the highest quality.",
-                neutralAction = CouiDialogAction("360p", {
-                    whole = null; startAll(urls.map { it.replace("#max=720", "#max=360") })
-                }),
-                confirmAction = CouiDialogAction("720p", { whole = null; startAll(urls) }, style = CouiButtonStyle.Primary),
-                dismissAction = CouiDialogAction("Cancel", { whole = null })
-            )
+        whole?.let { videos ->
+            PlaylistSheet(videos, close = { whole = null }) { urls, quality -> whole = null; startAll(urls, quality) }
         }
         choices?.let { (url, found) ->
             VideoSheet(found, close = { choices = null }) { quality -> choices = null; start(url, quality) }
@@ -1003,7 +996,7 @@ open class MainActivity : ComponentActivity() {
             h.optString("note").takeIf { it.isNotEmpty() }?.let { "Note: $it" }
         )
         Dialog(onDismissRequest = close, title = h.optString("name"), message = lines.joinToString("\n"),
-            confirmAction = CouiDialogAction("Close", close))
+            confirmAction = CouiDialogAction(tr("Close"), close))
     }
 
     /** The video card as a sheet from the bottom, over a web page. */
@@ -1025,7 +1018,7 @@ open class MainActivity : ComponentActivity() {
                     .background(CouiTheme.colorScheme.onSurfaceVariant))
                 Spacer(Modifier.height(8.dp))
                 VideoCard(video, enabled = true, download)
-                Action("Cancel", primary = false, color = CouiDialogDefaults.colors(CouiTheme.isDark).destructive,
+                Action(tr("Cancel"), primary = false, color = CouiDialogDefaults.colors(CouiTheme.isDark).destructive,
                     onClick = close)
             }
         }
@@ -1056,14 +1049,14 @@ open class MainActivity : ComponentActivity() {
                     .navigationBarsPadding().imePadding().padding(top = 20.dp, bottom = 12.dp)
             ) {
                 Column(Modifier.padding(horizontal = 24.dp)) {
-                    Title("Download range")
-                    Summary(if (chat.startsWith("c/")) "Private chat" else chat)
+                    Title(tr("Download range"))
+                    Summary(if (chat.startsWith("c/")) tr("Private chat") else chat)
                 }
-                RangeField("From", from, "Message number or link") { from = it }
-                RangeField("To", to, "Message number or link") { to = it }
+                RangeField(tr("From"), from, "Message number or link") { from = it }
+                RangeField(tr("To"), to, "Message number or link") { to = it }
                 Spacer(Modifier.height(16.dp))
                 Action(
-                    if (count > 0) "Download $count messages" else "Download range",
+                    if (count > 0) "Download $count messages" else tr("Download range"),
                     enabled = count in 1..5000, below = 0.dp
                 ) { range(minOf(a!!, b!!), maxOf(a, b)) }
             }
@@ -1102,7 +1095,7 @@ open class MainActivity : ComponentActivity() {
             buildAnnotatedString {
                 append(" (Resume: ")
                 withStyle(SpanStyle(color = if (resume) Color(0xFF2EAD5B) else Color(0xFFE5484D))) {
-                    append(if (resume) "Yes" else "No")
+                    append(tr(if (resume) "Yes" else "No"))
                 }
                 append(")")
             },
@@ -1149,8 +1142,8 @@ open class MainActivity : ComponentActivity() {
         // 0 means "take what the site has", for sites that name no qualities
         val options = (0 until list.length()).map { list.getJSONObject(it).getInt("p") }.ifEmpty { listOf(if (video.optBoolean("photo")) -1 else 0) }   // -1 is a photo
         fun label(p: Int): String {
-            if (p == -1) return "Photo"
-            if (p == 0) return "Best available"
+            if (p == -1) return tr("Photo")
+            if (p == 0) return tr("Best available")
             val size = (0 until list.length()).map { list.getJSONObject(it) }.first { it.getInt("p") == p }.optLong("size")
             return if (size > 0) "${p}p · ${mb(size)}" else "${p}p"
         }
@@ -1169,6 +1162,17 @@ open class MainActivity : ComponentActivity() {
                     }.getOrNull()
                 }
             }
+        }
+        val sounds = video.optJSONObject("audio")?.optJSONArray("list")
+        val rates = (0 until (sounds?.length() ?: 0)).map { sounds!!.getJSONObject(it) }
+        // the best M4A stays the default; Opus is there for whoever picks it
+        val usual = rates.indexOfFirst { it.optString("ext") == "m4a" }.coerceAtLeast(0)
+        var rate by remember(video) { mutableStateOf(usual) }
+        var audioOpen by remember { mutableStateOf(false) }
+        fun audioLabel(i: Int): String {
+            val size = rates[i].optLong("size")
+            val kind = if (rates[i].optString("ext") == "webm") "Opus" else "M4A"
+            return "${rates[i].getInt("kbps")} kbps $kind" + if (size > 0) " · ${mb(size)}" else ""
         }
         Group {
             thumb?.let {
@@ -1191,15 +1195,35 @@ open class MainActivity : ComponentActivity() {
                             )
                         }
                     }
-                ) { Title("Quality") }
+                ) { Title(tr("Video quality")) }
+            }
+            // best first, so the first one is the default
+            if (rates.isNotEmpty()) {
+                Divider()
+                Item(
+                    onClick = { audioOpen = true },
+                    trailing = {
+                        Box {
+                            Summary(audioLabel(rate))
+                            Menu(
+                                expanded = audioOpen, onDismissRequest = { audioOpen = false },
+                                items = rates.indices.map { CouiMenuItem(value = it, text = audioLabel(it)) },
+                                onItemClick = { audioOpen = false; rate = it.value },
+                                style = CouiMenuDefaults.style().copy(itemShape = CouiCapsuleShape)
+                            )
+                        }
+                    }
+                ) { Title(tr("Audio quality")) }
             }
         }
         Spacer(Modifier.height(16.dp))
-        Action(if (picked > 0) "Download ${label(picked)}" else "Download", enabled = enabled) { onDownload(picked) }
+        Action(if (picked > 0) "Download ${label(picked)}" else tr(if (picked == 0 && video.has("audio")) "Download Video + Audio" else "Download"), enabled = enabled, primary = false) { onDownload(picked) }
         video.optJSONObject("audio")?.let {
             val size = it.optLong("size")
-            // -2 is sound only
-            Action(if (size > 0) "Audio only · ${mb(size)}" else "Audio only", enabled = enabled) { onDownload(-2) }
+            // -2 is the best M4A sound; another quality is asked for as minus its kbps
+            val picks = if (rates.isNotEmpty()) rates[rate].optLong("size") else size
+            val text = if (picks > 0) "${tr("Audio only")} · ${mb(picks)}" else tr("Audio only")
+            Action(text, enabled = enabled, primary = false) { onDownload(if (rate == usual) -2 else -rates[rate].getInt("kbps")) }
         }
         video.optString("why").let { if (it.isNotEmpty()) Note(it) }
     }
@@ -1223,20 +1247,10 @@ open class MainActivity : ComponentActivity() {
         }.onFailure { runCatching { startActivity(page(Settings.ACTION_APP_NOTIFICATION_SETTINGS)) } }
     }
 
-    /** Asked once, at the first download: lets it keep running with the screen off. */
-    private fun askBackground() {
-        val prefs = getSharedPreferences("app", MODE_PRIVATE)
-        if (prefs.getBoolean("asked_background", false)) return
-        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
-        runCatching {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-            prefs.edit().putBoolean("asked_background", true).apply()
-        }
-    }
 
     @Composable
     private fun ConnectionsRow(value: Int, onPick: (Int) -> Unit) =
-        DropdownRow("Parallel connections", value, listOf(1, 4, 8, 16), "", onPick = onPick)
+        DropdownRow(tr("Parallel connections"), value, listOf(1, 4, 8, 16), "", onPick = onPick)
 
     @Composable
     private fun DropdownRow(title: String, value: Int, options: List<Int>, unit: String, label: (Int) -> String = { "$it$unit" },
@@ -1290,6 +1304,11 @@ open class MainActivity : ComponentActivity() {
         openUrl = webLink(intent)
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        browser?.floatFullScreen()
+    }
+
     override fun onPause() {
         browser?.pause()
         super.onPause()
@@ -1317,9 +1336,9 @@ open class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 34) {
             NavigationBar(
                 items = listOf(
-                    CouiNavigationItem("Home", HomeIcon),
-                    CouiNavigationItem("Browser", GlobeIcon),
-                    CouiNavigationItem("Settings", CouiIcons.Filled.SettingDetail)
+                    CouiNavigationItem(tr("Home"), HomeIcon),
+                    CouiNavigationItem(tr("Browser"), GlobeIcon),
+                    CouiNavigationItem(tr("Settings"), CouiIcons.Filled.SettingDetail)
                 ),
                 selectedIndex = order.indexOf(selected),
                 onSelection = { select(order[it]) }
@@ -1328,7 +1347,7 @@ open class MainActivity : ComponentActivity() {
             Row(Modifier.navigationBarsPadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Home", "Browser", "Settings").forEachIndexed { i, name ->
                     Button(
-                        modifier = Modifier.weight(1f), text = name, onClick = { select(order[i]) },
+                        modifier = Modifier.weight(1f), text = tr(name), onClick = { select(order[i]) },
                         style = if (order[i] == selected) CouiButtonStyle.Primary else CouiButtonStyle.Secondary
                     )
                 }
@@ -1466,20 +1485,20 @@ open class MainActivity : ComponentActivity() {
         var password by remember { mutableStateOf("") }
         var step by remember { mutableIntStateOf(0) }
 
-        Group(title = "Account", footer = "api_id and api_hash come from my.telegram.org") {
+        Group(title = tr("Account"), footer = "api_id and api_hash come from my.telegram.org") {
             when (step) {
                 0 -> {
                     Field(apiId, "api_id", KeyboardType.Number) { apiId = it }
                     Divider()
                     Field(apiHash, "api_hash") { apiHash = it }
                     Divider()
-                    Field(phone, "Phone, e.g. +92...", KeyboardType.Phone) { phone = it }
+                    Field(phone, tr("Phone, e.g. +92..."), KeyboardType.Phone) { phone = it }
                 }
-                1 -> Field(code, "Login code", KeyboardType.Number) { code = it }
-                else -> Field(password, "Two-step verification password", secret = true) { password = it }
+                1 -> Field(code, tr("Login code"), KeyboardType.Number) { code = it }
+                else -> Field(password, tr("Two-step verification password"), secret = true) { password = it }
             }
         }
-        Action(if (step == 0) "Send code" else "Sign in", enabled = !working) {
+        Action(if (step == 0) tr("Send code") else tr("Sign in"), enabled = !working) {
             py {
                 val b = bridge(this@MainActivity)
                 if (step == 0) {
@@ -1493,31 +1512,31 @@ open class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (step > 0) Action("Start again", primary = false) { step = 0; code = ""; password = "" }
+        if (step > 0) Action(tr("Start again"), primary = false) { step = 0; code = ""; password = "" }
     }
 
     @Composable
     private fun LinkRow(title: String, summary: String, image: ImageVector, url: String) = Item(
         onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } },
         icon = { Icon(imageVector = image, contentDescription = null) },
-        summary = { Summary(summary) },
+        summary = { Summary(tr(summary)) },
         trailing = {
             Icon(imageVector = OutwardIcon, contentDescription = null,
                 tint = CouiTheme.colorScheme.onSurfaceVariant)
         }
-    ) { Title(title) }
+    ) { Title(tr(title)) }
 
     /** Settings row that opens a sub page. */
     @Composable
     private fun NavRow(title: String, summary: String, image: ImageVector, open: () -> Unit) = Item(
         onClick = open,
         icon = { Icon(imageVector = image, contentDescription = null) },
-        summary = { Summary(summary) },
+        summary = { Summary(tr(summary)) },
         trailing = {
             Icon(imageVector = CouiIcons.Outlined.Next, contentDescription = null,
                 tint = CouiTheme.colorScheme.onSurfaceVariant)
         }
-    ) { Title(title) }
+    ) { Title(tr(title)) }
 
     @Composable
     private fun TelegramEntry(signedIn: Boolean?, open: () -> Unit) = NavRow(
@@ -1584,7 +1603,7 @@ open class MainActivity : ComponentActivity() {
         }
         Group(
             footer = if ("\n" in health) health
-            else (if (saved.isEmpty() || !on) "Proxy off" else "Proxy on") + " · " + health
+            else (if (saved.isEmpty() || !on) "Proxy off" else "Proxy on") + " · " + tr(health)
         ) {
             links.forEachIndexed { i, link ->
                 if (i > 0) Divider()
@@ -1598,7 +1617,7 @@ open class MainActivity : ComponentActivity() {
             if (saved.isNotEmpty()) {
                 Divider()
                 Item(
-                    summary = { Summary("Turn off when using a VPN") },
+                    summary = { Summary(tr("Turn off when using a VPN")) },
                     trailing = {
                         Switch(checked = on, onCheckedChange = { value ->
                             if (!working) py {
@@ -1609,13 +1628,13 @@ open class MainActivity : ComponentActivity() {
                             }
                         })
                     }
-                ) { Title("Use proxy") }
+                ) { Title(tr("Use proxy")) }
             }
         }
         Spacer(Modifier.height(8.dp))
         val typed = links.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
         val edited = typed != saved
-        Action(if (edited) "Save proxy" else "Test connection", enabled = !working && health != "Checking...", primary = false) {
+        Action(tr(if (edited) "Save proxy" else "Test connection"), enabled = !working && health != "Checking...", primary = false) {
             if (edited) py {
                 bridge(this@MainActivity).callAttr("set_proxy", typed)
                 saved = typed
@@ -1639,7 +1658,7 @@ open class MainActivity : ComponentActivity() {
     /** Empty field: Paste. Filled field: a cross that empties it. */
     @Composable
     private fun PasteOrClear(value: String, set: (String) -> Unit) = BasicText(
-        text = if (value.isEmpty()) "Paste" else "✕",
+        text = if (value.isEmpty()) tr("Paste") else "✕",
         style = boldAction(),
         modifier = Modifier.clickable { if (value.isEmpty()) paste()?.let(set) else set("") }.padding(8.dp)
     )

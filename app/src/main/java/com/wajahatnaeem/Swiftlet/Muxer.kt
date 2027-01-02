@@ -14,13 +14,14 @@ object Muxer {
         write(listOf(open(video, "video/"), open(audio, "audio/")), out)
     }
 
-    /** Copies only the sound of a video into an M4A file. Called from Python. */
+    /** Copies only the sound into an M4A file, or an Ogg one for Opus. Called from Python. */
     @JvmStatic
     fun extract(video: String, out: String) = write(listOf(open(video, "audio/")), out)
 
     private fun write(inputs: List<Pair<MediaExtractor, MediaFormat>>, out: String) {
         val muxer = MediaMuxer(
-            out, if (out.endsWith(".webm")) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+            out, if (out.endsWith(".opus")) MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG
+            else if (out.endsWith(".webm")) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
             else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
         )
         var finished = false
