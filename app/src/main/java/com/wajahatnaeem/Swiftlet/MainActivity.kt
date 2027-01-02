@@ -1211,12 +1211,12 @@ open class MainActivity : ComponentActivity() {
             }
         }
         Spacer(Modifier.height(16.dp))
-        Action(if (picked > 0) "Download ${label(picked)}" else tr("Download"), enabled = enabled) { onDownload(picked) }
+        Action(if (picked > 0) "Download ${label(picked)}" else tr("Download"), enabled = enabled, primary = false) { onDownload(picked) }
         video.optJSONObject("audio")?.let {
             val size = it.optLong("size")
             // -2 is the best M4A sound; another quality is asked for as minus its kbps
-            val text = if (rates.isNotEmpty()) "Audio only · ${audioLabel(rate)}"
-                else if (size > 0) "Audio only · ${mb(size)}" else tr("Audio only")
+            val picks = if (rates.isNotEmpty()) rates[rate].optLong("size") else size
+            val text = if (picks > 0) "${tr("Audio only")} · ${mb(picks)}" else tr("Audio only")
             Action(text, enabled = enabled, primary = false) { onDownload(if (rate == usual) -2 else -rates[rate].getInt("kbps")) }
         }
         video.optString("why").let { if (it.isNotEmpty()) Note(it) }
