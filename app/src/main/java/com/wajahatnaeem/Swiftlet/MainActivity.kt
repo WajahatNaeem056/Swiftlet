@@ -1391,6 +1391,13 @@ open class MainActivity : ComponentActivity() {
             }
             Spacer(Modifier.height(16.dp))
             Action("Download") { add("sample_file.txt", 1) }
+            Group(title = "Range", footer = "Saves every file between two messages, and their text") {
+                Item(summary = { Summary("https://t.me/example_channel/1") }) { Title("From") }
+                Divider()
+                Item(summary = { Summary("https://t.me/example_channel/5") }) { Title("To") }
+            }
+            Spacer(Modifier.height(16.dp))
+            Action("Download 5 messages") { add("example_channel 1 - 5", 5) }
             if (items.isNotEmpty()) Group(title = "Downloads (sample data)") {
                 items.forEachIndexed { i, item ->
                     key(item) {
