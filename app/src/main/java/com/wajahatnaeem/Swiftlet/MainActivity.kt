@@ -320,6 +320,7 @@ open class MainActivity : ComponentActivity() {
         var limit by remember { mutableIntStateOf(prefs.getInt("limit", 3).coerceIn(1, 4)) }
         var proxyPage by remember { mutableStateOf(false) }
         var telegramPage by remember { mutableStateOf(false) }
+        var demo by remember { mutableStateOf(false) }     // the sample Telegram walkthrough
         var downloadPage by remember { mutableStateOf(false) }
         var legalPage by remember { mutableStateOf<Pair<String, List<Pair<String, String>>>?>(null) }
         // Links of the rows picked by long press, to delete together
@@ -478,6 +479,7 @@ open class MainActivity : ComponentActivity() {
         }
         BackHandler(proxyPage) { proxyPage = false; error = "" }
         BackHandler(telegramPage) { telegramPage = false; error = "" }
+        BackHandler(telegramPage && demo) { demo = false }
         BackHandler(downloadPage) { downloadPage = false; error = "" }
         BackHandler(legalPage != null) { legalPage = null }
         BackHandler(marked.isNotEmpty()) { marked = emptySet() }
@@ -534,12 +536,17 @@ open class MainActivity : ComponentActivity() {
                     Proxy(working, ::py) { signedIn = null }
                     return@Column
                 }
+                if (telegramPage && demo) {
+                    PageHeader("Telegram demo") { demo = false }
+                    Demo { demo = false }
+                    return@Column
+                }
                 if (telegramPage) {
                     PageHeader("Telegram") { telegramPage = false; error = "" }
                     if (error.isNotEmpty()) Note(error)
                     if (signedIn == null) Note("Connecting to Telegram. If this takes long, check your VPN or proxy.")
                     if (signedIn == false) Login(working, ::py) { signedIn = true }
-                    if (signedIn != true) Demo()
+                    if (signedIn != true) Action("Try demo", primary = false) { demo = true }
                     if (signedIn == true) Group(title = "Account") {
                         Item(
                             summary = { Summary("Signed in") },
@@ -1329,31 +1336,122 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Shows the Telegram download steps without an account. Nothing is fetched from Telegram. */
-    @Composable
-    private fun Demo() {
-        var open by remember { mutableStateOf(false) }
-        var result by remember { mutableStateOf("") }
-        if (!open) {
-            Action("Try demo", primary = false) { open = true }
-            return
-        }
-        Group(title = "Demo", footer = "Sample only. Nothing is downloaded from Telegram.") {
-            Item(summary = { Summary("https://t.me/example_channel/1") }) { Title("Sample Telegram link") }
-        }
-        Action("Save sample file") {
-            result = runCatching {
-                val folder = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(
-                    android.os.Environment.DIRECTORY_DOWNLOADS), "Swiftlet")
-                folder.mkdirs()
-                val file = java.io.File.createTempFile("swiftlet-demo-", ".txt", folder)
-                file.writeText("Swiftlet demo file. After Telegram sign-in, paste a message link " +
-                    "on Home and tap Download to save its file here.\n")
-                "Saved to Download/Swiftlet/${file.name}"
-            }.getOrElse { "Could not save: ${it.message}" }
-        }
-        if (result.isNotEmpty()) Note(result)
+    /** One sample download of the demo. */
+    private class DemoItem(val name: String, val files: Int) {
+        var done by mutableFloatStateOf(0f)
+        var paused by mutableStateOf(false)
+        var saved by mutableStateOf("")
     }
+
+    /**
+     * The whole Telegram flow with made-up values, for trying the app without an account.
+     * Nothing is sent to or fetched from Telegram; the saved files are sample text.
+     */
+    @Composable
+    private fun Demo(exit: () -> Unit) {
+        var step by remember { mutableIntStateOf(0) }
+        var check by remember { mutableStateOf(true) }
+        val items = remember { mutableStateListOf<DemoItem>() }
+        Note("Demo with sample data. Nothing is sent to or downloaded from Telegram.")
+        if (step < 3) {
+            Group(title = "Sign in (demo), step ${step + 1} of 3", footer = when (step) {
+                0 -> "Sample values. In real use, api_id and api_hash come from my.telegram.org"
+                1 -> "Sample code. In real use, Telegram sends you a code"
+                else -> "Sample password. Asked only if two-step verification is on"
+            }) {
+                when (step) {
+                    0 -> {
+                        Item(summary = { Summary("12345") }) { Title("api_id") }
+                        Divider()
+                        Item(summary = { Summary("0123456789abcdef0123456789abcdef") }) { Title("api_hash") }
+                        Divider()
+                        Item(summary = { Summary("+00 000 0000000") }) { Title("Phone") }
+                    }
+                    1 -> Item(summary = { Summary("11111") }) { Title("Login code") }
+                    else -> Item(summary = { Summary("********") }) { Title("Two-step verification password") }
+                }
+            }
+            Action(if (step == 0) "Send code" else "Sign in") { step++ }
+        } else {
+            fun add(name: String, files: Int) {
+                if (items.none { it.name == name && it.done < 1f }) items.add(0, DemoItem(name, files))
+            }
+            Group(title = "Account (demo)") {
+                Item(summary = { Summary("Signed in. No real account") }) { Title("Demo user") }
+            }
+            Group(title = "Single message") {
+                Item(summary = { Summary("https://t.me/example_channel/1") }) { Title("Sample link") }
+            }
+            Action("Download") { add("sample_file.txt", 1) }
+            Group(title = "Range", footer = "Saves every file between two messages, and their text") {
+                Item(summary = { Summary("https://t.me/example_channel/1") }) { Title("From") }
+                Divider()
+                Item(summary = { Summary("https://t.me/example_channel/5") }) { Title("To") }
+            }
+            Action("Download 5 messages") { add("example_channel 1 - 5", 5) }
+            if (items.isNotEmpty()) Group(title = "Downloads (sample data)") {
+                items.forEachIndexed { i, item ->
+                    key(item) {
+                        if (i > 0) Divider()
+                        DemoRow(item, check)
+                    }
+                }
+            }
+            Group(title = "Download") {
+                Item(
+                    summary = { Summary("Telegram SHA-256 check") },
+                    trailing = { Switch(checked = check, onCheckedChange = { check = it }) }
+                ) { Title("Verify file") }
+            }
+            Action("Log out", primary = false) { items.clear(); step = 0 }
+        }
+        Action("Exit demo", primary = false, onClick = exit)
+    }
+
+    @Composable
+    private fun DemoRow(item: DemoItem, check: Boolean) {
+        var open by remember { mutableStateOf(false) }
+        LaunchedEffect(item) {
+            while (item.done < 1f) {
+                delay(200)
+                if (!item.paused) item.done = (item.done + 0.04f).coerceAtMost(1f)
+            }
+            if (item.saved.isEmpty()) item.saved = withContext(Dispatchers.IO) { saveDemo(item.files) }
+        }
+        val finished = item.done >= 1f
+        Item(
+            onClick = { if (finished) open = !open else item.paused = !item.paused },
+            summary = {
+                Column {
+                    val count = if (item.files > 1) "  |  ${(item.done * item.files).toInt()} of ${item.files} files" else ""
+                    Summary(when {
+                        finished -> "100%$count  |  Completed" + if (check) ", verified (demo)" else ""
+                        else -> "${(item.done * 100).toInt()}%$count  |  " +
+                            if (item.paused) "Paused, tap to resume" else "Downloading, tap to pause"
+                    })
+                    if (!finished && Build.VERSION.SDK_INT >= 33) ProgressBar(
+                        progress = item.done, playing = false,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    )
+                    if (finished && item.saved.isNotEmpty()) Summary(if (open) item.saved else "Tap for details")
+                }
+            }
+        ) { Title(item.name) }
+    }
+
+    /** Writes the sample text files and says where they are. */
+    private fun saveDemo(files: Int): String = runCatching {
+        val root = File(android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOWNLOADS), "Swiftlet")
+        val folder = if (files > 1) File(root, "demo-range-${System.currentTimeMillis()}") else root
+        folder.mkdirs()
+        repeat(files) {
+            File.createTempFile("swiftlet-demo-${it + 1}-", ".txt", folder)
+                .writeText("Swiftlet demo file. It was not downloaded from Telegram.\n")
+        }
+        val where = if (files > 1) "Download/Swiftlet/${folder.name}" else "Download/Swiftlet"
+        "Saved $files sample file(s) to $where"
+    }.getOrElse { "Could not save: ${it.message}" }
 
     @Composable
     private fun Login(working: Boolean, py: (suspend () -> Unit) -> Unit, done: () -> Unit) {
