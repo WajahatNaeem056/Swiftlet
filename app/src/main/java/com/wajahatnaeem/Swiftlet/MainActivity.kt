@@ -539,6 +539,7 @@ open class MainActivity : ComponentActivity() {
                     if (error.isNotEmpty()) Note(error)
                     if (signedIn == null) Note("Connecting to Telegram. If this takes long, check your VPN or proxy.")
                     if (signedIn == false) Login(working, ::py) { signedIn = true }
+                    if (signedIn != true) Demo()
                     if (signedIn == true) Group(title = "Account") {
                         Item(
                             summary = { Summary("Signed in") },
@@ -1326,6 +1327,32 @@ open class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Shows the Telegram download steps without an account. Nothing is fetched from Telegram. */
+    @Composable
+    private fun Demo() {
+        var open by remember { mutableStateOf(false) }
+        var result by remember { mutableStateOf("") }
+        if (!open) {
+            Action("Try demo", primary = false) { open = true }
+            return
+        }
+        Group(title = "Demo", footer = "Sample only. Nothing is downloaded from Telegram.") {
+            Item(summary = { Summary("https://t.me/example_channel/1") }) { Title("Sample Telegram link") }
+        }
+        Action("Save sample file") {
+            result = runCatching {
+                val folder = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS), "Swiftlet")
+                folder.mkdirs()
+                val file = java.io.File.createTempFile("swiftlet-demo-", ".txt", folder)
+                file.writeText("Swiftlet demo file. After Telegram sign-in, paste a message link " +
+                    "on Home and tap Download to save its file here.\n")
+                "Saved to Download/Swiftlet/${file.name}"
+            }.getOrElse { "Could not save: ${it.message}" }
+        }
+        if (result.isNotEmpty()) Note(result)
     }
 
     @Composable
