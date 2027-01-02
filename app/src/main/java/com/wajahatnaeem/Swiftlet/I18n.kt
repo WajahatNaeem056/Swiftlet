@@ -225,6 +225,7 @@ private val TEXTS by lazy { mapOf(
     "Use proxy" to arrayOf("Proxy kullan", "Использовать прокси", "使用代理", "Dùng proxy"),
     "Verify file" to arrayOf("Dosyayı doğrula", "Проверять файл", "校验文件", "Xác minh tệp"),
     "Video" to arrayOf("Video", "Видео", "视频", "Video"),
+    "Video + Audio" to arrayOf("Video + Ses", "Видео + аудио", "视频 + 音频", "Video + Âm thanh"),
     "Video quality" to arrayOf("Video kalitesi", "Качество видео", "视频质量", "Chất lượng video"),
     "Voice search is not available" to arrayOf("Sesli arama kullanılamıyor", "Голосовой поиск недоступен", "语音搜索不可用", "Không dùng được tìm bằng giọng nói"),
     "Yes" to arrayOf("Evet", "Да", "是", "Có"),
